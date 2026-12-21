@@ -56,7 +56,7 @@ const elements = {
   changeProposalList: document.querySelector("#change-proposal-list"),
   changeReview: document.querySelector("#change-review"),
   changeReviewStatus: document.querySelector("#change-review-status"),
-  emptyState: document.querySelector("#empty-state"),
+  emptyState: document.querySelector("#empty-transcript"),
   errorBanner: document.querySelector("#error-banner"),
   explorerStatus: document.querySelector("#explorer-status"),
   filePreview: document.querySelector("#file-preview-content"),
@@ -991,6 +991,7 @@ async function loadModels(
   updateControls();
   try {
     state.models = await state.catalogue.listModels(provider, { refresh });
+    elements.catalogueStatus.textContent = "";
     renderModelOptions(
       preferredModel || state.savedSelection.model || "",
       persistSelection,
@@ -1769,16 +1770,6 @@ async function signIn() {
     updateControls();
   }
 }
-
-window.addEventListener("load", () => {
-  checkPuter();
-  if (!state.catalogue && window.puter?.ai) {
-    loadProviders({
-      preferredProvider: state.conversation?.provider_id || elements.providerSelect.value,
-      preferredModel: state.conversation?.model_id || state.savedSelection.model,
-    }).catch((error) => showError(error.message));
-  }
-});
 
 window.addEventListener("keydown", handleGlobalKeydown);
 

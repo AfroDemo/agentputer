@@ -34,6 +34,7 @@
             <span class="project-label" id="project-name">No project</span>
             <button class="button ghost compact" id="change-project" type="button" title="Change project">Open</button>
           </div>
+          <p id="project-path" class="sidebar-caption">Choose a local directory to enable project tools.</p>
           <p id="project-message" class="project-message" role="status"></p>
         </div>
         <div class="project-form-wrap">
@@ -100,6 +101,7 @@
       <nav class="sidebar-section compact-section">
         <h3 class="sidebar-heading">File preview</h3>
         <div id="preview-title" class="preview-title">No file selected</div>
+        <div id="preview-meta" class="sidebar-caption" role="status"></div>
         <pre id="file-preview-content" class="file-preview-content">Choose a text file to preview it.</pre>
       </nav>
     </aside>
@@ -113,10 +115,16 @@
             <select id="provider-select" aria-label="Provider" disabled></select>
             <label class="model-picker-label">Model</label>
             <select id="model-select" aria-label="Model" disabled></select>
+            <input id="model-search" type="search" aria-label="Filter models" placeholder="Filter models" disabled>
             <button id="refresh-catalogue" class="icon-button" type="button" aria-label="Refresh model catalogue" disabled>R</button>
           </div>
         </div>
 
+        <p id="catalogue-status" class="catalogue-status" role="status" aria-live="polite"></p>
+        <details class="model-details-panel">
+          <summary>Model details</summary>
+          <dl id="model-details" class="model-details"></dl>
+        </details>
         <div id="error-banner" class="error-banner" role="alert" hidden></div>
         <p id="conversation-status" class="conversation-status" role="status" hidden></p>
 

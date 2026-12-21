@@ -35,13 +35,18 @@ html {
 }
 
 body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100vh;
+  height: 100dvh;
   margin: 0;
   color: var(--color-ink);
   background: var(--color-bg);
   font-family: var(--font-ui);
   font-size: 13px;
   line-height: 1.5;
-  min-height: 100vh;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -75,6 +80,8 @@ a {
 
 /* ---------- Header ---------- */
 .shell-header {
+  grid-column: 1 / -1;
+  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -154,6 +161,8 @@ a {
 
 /* ---------- Sidebar ---------- */
 .shell-sidebar {
+  grid-column: 1;
+  grid-row: 2;
   width: var(--sidebar-width);
   border-right: var(--hairline);
   background: var(--color-surface);
@@ -161,6 +170,7 @@ a {
   flex-direction: column;
   z-index: 15;
   flex-shrink: 0;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -597,6 +607,8 @@ a {
 
 /* ---------- Body / Workspace ---------- */
 .shell-body {
+  grid-column: 2;
+  grid-row: 2;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -650,6 +662,54 @@ a {
 .inline-model-picker select:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.inline-model-picker input {
+  width: 120px;
+  min-width: 90px;
+  padding: 4px 8px;
+  border: var(--hairline);
+  border-radius: 4px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 12px;
+}
+
+.inline-model-picker input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.catalogue-status {
+  margin: 4px 16px;
+  color: var(--color-ink-muted);
+  font-size: 11px;
+}
+
+.model-details-panel {
+  margin: 0 16px 8px;
+  color: var(--color-ink-muted);
+  font-size: 11px;
+}
+
+.model-details-panel summary {
+  cursor: pointer;
+}
+
+.model-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 6px 0;
+}
+
+.model-details dt {
+  color: var(--color-ink-subtle);
+}
+
+.model-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .transcript {
@@ -1085,6 +1145,8 @@ a {
 
 /* ---------- Status strip ---------- */
 .status-strip {
+  grid-column: 1 / -1;
+  grid-row: 3;
   display: flex;
   align-items: center;
   gap: 12px;
