@@ -67,17 +67,15 @@ Tool requests are executed sequentially in a bounded streaming loop. Tool activi
 
 The selected project is exposed only to this local application's browser session and its named read-only tools. However, file contents requested by the model are sent to Puter, so inspect the default exclusions and your repository before using it.
 
-## Models
+## Dynamic model catalogue
 
-The initial configured model IDs are listed in Puter's [DeepSeek catalogue](https://developer.puter.com/ai/deepseek/):
+The dashboard discovers providers with the official `puter.ai.listModelProviders()` API, then loads models for the selected provider with `puter.ai.listModels(provider)`. Provider and model identifiers and names come from Puter; the application does not maintain a hardcoded model list. Use the provider selector to filter, search by name or identifier, and choose a model.
 
-- DeepSeek V4 Flash — `deepseek/deepseek-v4-flash`
-- DeepSeek V4 Pro — `deepseek/deepseek-v4-pro`
-- DeepSeek V3.2 — `deepseek/deepseek-v3.2`
+The catalogue displays context window, maximum output tokens, pricing, modalities, and tool-calling support only when Puter supplies those fields. Missing values are shown as **Not provided**; `tool_call: false` is shown as unsupported rather than being treated as missing. Select **R** to manually refresh the provider and model data. Results are cached in the page for 60 seconds to avoid repeated requests.
 
-Puter's model list API is checked after authentication to display current model names when available. Change the configured list by setting `PUTER_MODEL_IDS` to a comma-separated list of Puter model IDs.
+The selected provider and model identifier are stored in browser local storage. This preference is separate from the SQLite experiment history. The backend accepts syntactically valid model identifiers in request metadata because its catalogue is discovered in the browser; this does not authenticate or validate a model with Puter.
 
-The app requests streaming chat responses and displays token usage when provided by the stream. Provider/model availability, tool-calling behavior, and response metadata can vary.
+The app requests streaming chat responses and displays token usage when provided by the stream. Provider/model availability, tool-calling behavior, pricing fields, and response metadata can vary. A model's presence in the catalogue does not guarantee that chat or function calling will work for the current account.
 
 ## Data locations
 
@@ -90,10 +88,10 @@ The database stores project path and request metadata only, not project contents
 
 ```bash
 python -m pytest
-node --test tests/agent.test.mjs
+node --test tests/*.test.mjs
 ```
 
-Python tests cover project selection, filesystem access, search, exclusions, confinement, limits, and tool endpoints. The Node tests exercise the browser agent loop with mocked Puter stream chunks; they do not prove an external Puter request succeeded.
+Python tests cover project selection, filesystem access, search, exclusions, confinement, limits, request history, and tool endpoints. Node tests cover the catalogue with injected Puter APIs and the browser agent loop with mocked stream chunks; they do not prove an external Puter request succeeded.
 
 ## Limitations
 

@@ -2,16 +2,14 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.config import ModelOption, configured_models
 from app.main import create_app
 
 
-DEFAULT_MODEL = "deepseek/deepseek-v4-flash"
+DEFAULT_MODEL = "test-provider/test-model"
 
 
-def make_client(tmp_path, models=None):
-    selected_models = models or (ModelOption("DeepSeek V4 Flash", DEFAULT_MODEL),)
-    app = create_app(models=selected_models, db_path=tmp_path / "experiments.sqlite3")
+def make_client(tmp_path):
+    app = create_app(db_path=tmp_path / "experiments.sqlite3")
     return TestClient(app, base_url="http://localhost")
 
 
@@ -35,6 +33,7 @@ def test_dashboard_and_static_frontend_load(tmp_path):
         dashboard = client.get("/")
         javascript = client.get("/static/app.js")
         agent_module = client.get("/static/agent.mjs")
+        catalogue_module = client.get("/static/catalogue.mjs")
 
     assert dashboard.status_code == 200
     assert "Puter AI Coding Lab" in dashboard.text
@@ -43,18 +42,26 @@ def test_dashboard_and_static_frontend_load(tmp_path):
     assert "runAgentTurn" in javascript.text
     assert agent_module.status_code == 200
     assert "puter.ai.chat" in agent_module.text
+    assert catalogue_module.status_code == 200
+    assert "listModelProviders" in catalogue_module.text
 
 
-def test_model_configuration_is_exposed_and_customizable(tmp_path):
-    configured = configured_models("provider/model-a,provider/model-b")
-    with make_client(tmp_path, configured) as client:
-        response = client.get("/api/config")
+def test_dynamic_model_identifier_is_accepted_in_history(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.post(
+            "/api/requests",
+            json={
+                "request_id": str(uuid4()),
+                "model": "deepseek:deepseek/deepseek-flash",
+                "duration_ms": 1,
+                "success": True,
+                "prompt_chars": 1,
+                "response_chars": 1,
+                "error_code": None,
+            },
+        )
 
-    assert response.status_code == 200
-    assert response.json()["models"] == [
-        {"label": "provider/model-a", "id": "provider/model-a"},
-        {"label": "provider/model-b", "id": "provider/model-b"},
-    ]
+    assert response.status_code == 201
 
 
 def test_invalid_requests_are_rejected(tmp_path):
@@ -71,11 +78,11 @@ def test_invalid_requests_are_rejected(tmp_path):
                 "error_code": None,
             },
         )
-        unconfigured_model = client.post(
+        invalid_model_id = client.post(
             "/api/requests",
             json={
                 "request_id": str(uuid4()),
-                "model": "provider/not-configured",
+                "model": "model\nwith newline",
                 "duration_ms": 1,
                 "success": True,
                 "prompt_chars": 1,
@@ -98,7 +105,7 @@ def test_invalid_requests_are_rejected(tmp_path):
         )
 
     assert malformed.status_code == 422
-    assert unconfigured_model.status_code == 422
+    assert invalid_model_id.status_code == 422
     assert unexpected_content.status_code == 422
 
 

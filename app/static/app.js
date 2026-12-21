@@ -1,7 +1,28 @@
 import { runAgentTurn } from "./agent.mjs";
+import {
+  createModelCatalogue,
+  filterModels,
+  metadataValue,
+  modelIdentifier,
+  modelLabel,
+  readModelSelection,
+  toolCallingStatus,
+  writeModelSelection,
+} from "./catalogue.mjs";
+
+let browserStorage = null;
+try {
+  browserStorage = window.localStorage;
+} catch {
+  // Storage can be unavailable in restricted browser contexts.
+}
 
 const state = {
   models: [],
+  providers: [],
+  catalogue: null,
+  catalogueLoading: false,
+  savedSelection: readModelSelection(browserStorage),
   messages: [],
   project: null,
   controller: null,
@@ -13,6 +34,7 @@ const elements = {
   authStatus: document.querySelector("#auth-status"),
   backendStatus: document.querySelector("#backend-status"),
   chatForm: document.querySelector("#chat-form"),
+  catalogueStatus: document.querySelector("#catalogue-status"),
   conversation: document.querySelector("#conversation"),
   emptyState: document.querySelector("#empty-state"),
   errorBanner: document.querySelector("#error-banner"),
@@ -22,6 +44,9 @@ const elements = {
   historyList: document.querySelector("#history-list"),
   messageInput: document.querySelector("#message-input"),
   modelSelect: document.querySelector("#model-select"),
+  modelDetails: document.querySelector("#model-details"),
+  modelSearch: document.querySelector("#model-search"),
+  providerSelect: document.querySelector("#provider-select"),
   previewMeta: document.querySelector("#preview-meta"),
   previewTitle: document.querySelector("#preview-title"),
   projectForm: document.querySelector("#project-form"),
@@ -32,6 +57,7 @@ const elements = {
   projectPathInput: document.querySelector("#project-path-input"),
   projectSubmit: document.querySelector("#project-submit"),
   refreshHistory: document.querySelector("#refresh-history"),
+  refreshCatalogue: document.querySelector("#refresh-catalogue"),
   refreshTree: document.querySelector("#refresh-tree"),
   requestDuration: document.querySelector("#request-duration"),
   searchCase: document.querySelector("#search-case"),
@@ -64,12 +90,16 @@ function updateControls() {
   const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
   const busy = state.controller !== null;
   const hasProject = Boolean(state.project?.available);
+  const hasSelectedModel = Boolean(elements.modelSelect.value);
 
   elements.authButton.disabled = !window.puter?.auth || busy;
   elements.authButton.textContent = signedIn ? "Signed in with Puter" : "Sign in with Puter";
-  elements.messageInput.disabled = !signedIn || !hasProject || busy || state.models.length === 0;
-  elements.modelSelect.disabled = busy || state.models.length === 0;
-  elements.sendButton.disabled = !signedIn || !hasProject || busy || state.models.length === 0;
+  elements.messageInput.disabled = !signedIn || !hasProject || busy || state.catalogueLoading || !hasSelectedModel;
+  elements.modelSelect.disabled = busy || state.catalogueLoading || elements.modelSelect.options.length === 0;
+  elements.providerSelect.disabled = busy || state.providers.length === 0 || state.catalogueLoading;
+  elements.modelSearch.disabled = state.models.length === 0 || state.catalogueLoading;
+  elements.refreshCatalogue.disabled = state.catalogueLoading;
+  elements.sendButton.disabled = !signedIn || !hasProject || busy || state.catalogueLoading || !hasSelectedModel;
   elements.stopButton.disabled = !busy;
 
   elements.projectPathInput.disabled = busy;
@@ -416,19 +446,137 @@ function errorMessageFor(error) {
   return message ? `Puter request failed: ${message}` : "Puter request failed. Check your connection and try again.";
 }
 
-async function loadConfiguration() {
-  const response = await fetch("/api/config");
-  if (!response.ok) throw new Error("Could not load local model configuration.");
-  const config = await response.json();
-  state.models = config.models;
+function detailRow(label, value) {
+  const term = document.createElement("dt");
+  term.textContent = label;
+  const description = document.createElement("dd");
+  description.textContent = value;
+  elements.modelDetails.append(term, description);
+}
+
+function renderModelDetails(model) {
+  elements.modelDetails.replaceChildren();
+  if (!model) return;
+  detailRow("Identifier", modelIdentifier(model) || "Not provided");
+  if (model.id && model.puterId && model.id !== model.puterId) detailRow("Model ID", model.id);
+  detailRow("Context window", metadataValue(model.context));
+  detailRow("Maximum output tokens", metadataValue(model.max_tokens));
+  const pricing = [
+    model.costs_currency,
+    model.costs,
+    model.input_cost_key && `Input key: ${model.input_cost_key}`,
+    model.output_cost_key && `Output key: ${model.output_cost_key}`,
+  ].filter((value) => value !== undefined && value !== null && value !== "");
+  detailRow("Pricing", pricing.length ? pricing.map(metadataValue).join(" · ") : "Not provided");
+  detailRow("Modalities", metadataValue(model.modalities));
+  detailRow("Tool calling", toolCallingStatus(model.tool_call));
+}
+
+function renderModelOptions(preferredModel = "", persistSelection = false) {
+  const visibleModels = filterModels(state.models, elements.providerSelect.value, elements.modelSearch.value)
+    .filter((model) => modelIdentifier(model));
   elements.modelSelect.replaceChildren();
-  for (const model of state.models) {
+  for (const model of visibleModels) {
+    const identifier = modelIdentifier(model);
+    if (!identifier) continue;
     const option = document.createElement("option");
-    option.value = model.id;
-    option.textContent = model.label;
+    option.value = identifier;
+    option.textContent = modelLabel(model);
     elements.modelSelect.append(option);
   }
+  const selected = visibleModels.find((model) => modelIdentifier(model) === preferredModel)
+    || visibleModels[0]
+    || null;
+  if (selected) {
+    elements.modelSelect.value = modelIdentifier(selected);
+    renderModelDetails(selected);
+    if (persistSelection) {
+      state.savedSelection.provider = elements.providerSelect.value;
+      state.savedSelection.model = modelIdentifier(selected);
+      writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
+    }
+  } else {
+    renderModelDetails(null);
+  }
+  elements.catalogueStatus.textContent = visibleModels.length
+    ? `${visibleModels.length} model${visibleModels.length === 1 ? "" : "s"} available.`
+    : (state.models.length ? "No models match this search." : "No models are available for this provider.");
   updateControls();
+}
+
+async function loadModels(provider, { refresh = false, preferredModel = "" } = {}) {
+  if (!state.catalogue) return;
+  state.catalogueLoading = true;
+  elements.catalogueStatus.textContent = "Loading models…";
+  updateControls();
+  try {
+    state.models = await state.catalogue.listModels(provider, { refresh });
+    renderModelOptions(preferredModel || state.savedSelection.model || "", true);
+    state.savedSelection.model = null;
+  } catch (error) {
+    state.models = [];
+    elements.modelSelect.replaceChildren();
+    renderModelDetails(null);
+    elements.catalogueStatus.textContent = `Could not load models: ${error.message}`;
+    updateControls();
+  } finally {
+    state.catalogueLoading = false;
+    updateControls();
+  }
+}
+
+async function loadProviders({ refresh = false, preferredProvider = elements.providerSelect.value } = {}) {
+  if (!window.puter?.ai) {
+    elements.catalogueStatus.textContent = "Puter.js model discovery is unavailable.";
+    return;
+  }
+  if (!state.catalogue) state.catalogue = createModelCatalogue({ ai: window.puter.ai });
+  state.catalogueLoading = true;
+  elements.catalogueStatus.textContent = "Loading providers…";
+  updateControls();
+  try {
+    state.providers = await state.catalogue.listProviders({ refresh });
+    elements.providerSelect.replaceChildren();
+    for (const provider of state.providers) {
+      const option = document.createElement("option");
+      option.value = provider;
+      option.textContent = provider;
+      elements.providerSelect.append(option);
+    }
+    if (state.providers.length === 0) {
+      state.models = [];
+      elements.modelSelect.replaceChildren();
+      elements.catalogueStatus.textContent = "Puter returned no available providers.";
+      renderModelDetails(null);
+      return;
+    }
+    const selectedProvider = state.providers.includes(preferredProvider)
+      ? preferredProvider
+      : state.providers.includes(state.savedSelection.provider)
+        ? state.savedSelection.provider
+      : state.providers[0];
+    elements.providerSelect.value = selectedProvider;
+    await loadModels(selectedProvider, { refresh, preferredModel: state.savedSelection.model || "" });
+  } catch (error) {
+    state.providers = [];
+    state.models = [];
+    elements.providerSelect.replaceChildren();
+    elements.modelSelect.replaceChildren();
+    renderModelDetails(null);
+    elements.catalogueStatus.textContent = `Could not load providers: ${error.message}`;
+  } finally {
+    state.catalogueLoading = false;
+    updateControls();
+  }
+}
+
+async function refreshCatalogue() {
+  const provider = elements.providerSelect.value || null;
+  if (!state.catalogue) {
+    await loadProviders();
+    return;
+  }
+  await loadProviders({ refresh: true, preferredProvider: provider });
 }
 
 async function loadHistory() {
@@ -495,31 +643,12 @@ function checkPuter() {
   updateControls();
 }
 
-async function refreshModelCatalogue() {
-  if (!window.puter?.ai?.listModels) return;
-  try {
-    const available = await window.puter.ai.listModels();
-    const availableById = new Map();
-    for (const model of available) {
-      for (const id of [model.id, model.puterId, ...(model.aliases || [])]) {
-        if (typeof id === "string") availableById.set(id, model);
-      }
-    }
-    for (const option of elements.modelSelect.options) {
-      const model = availableById.get(option.value);
-      if (model?.name) option.textContent = model.name;
-    }
-  } catch {
-    console.warn("Could not refresh the Puter model catalogue.");
-  }
-}
-
 async function signIn() {
   clearError();
   try {
     await window.puter.auth.signIn();
     setStatus(elements.authStatus, "Puter authenticated", "connected");
-    await refreshModelCatalogue();
+    await refreshCatalogue();
   } catch (error) {
     setStatus(elements.authStatus, "Puter sign-in failed", "error");
     showError(errorMessageFor(error));
@@ -646,17 +775,35 @@ elements.searchForm.addEventListener("submit", searchProject);
 elements.refreshHistory.addEventListener("click", () => {
   loadHistory().catch((error) => showError(error.message));
 });
+elements.refreshCatalogue.addEventListener("click", () => {
+  refreshCatalogue().catch((error) => {
+    elements.catalogueStatus.textContent = `Catalogue refresh failed: ${error.message}`;
+  });
+});
+elements.providerSelect.addEventListener("change", () => {
+  state.savedSelection.model = null;
+  state.savedSelection.provider = elements.providerSelect.value;
+  loadModels(elements.providerSelect.value);
+});
+elements.modelSearch.addEventListener("input", () => renderModelOptions(elements.modelSelect.value));
+elements.modelSelect.addEventListener("change", () => {
+  const model = state.models.find((candidate) => modelIdentifier(candidate) === elements.modelSelect.value);
+  renderModelDetails(model);
+  state.savedSelection.provider = elements.providerSelect.value;
+  state.savedSelection.model = elements.modelSelect.value;
+  writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
+});
 
 async function initialize() {
-  await Promise.all([checkBackend(), loadConfiguration(), loadProject()]);
+  await Promise.all([checkBackend(), loadProject()]);
   loadHistory().catch((error) => showError(error.message));
   checkPuter();
-  if (window.puter?.auth?.isSignedIn?.()) refreshModelCatalogue();
+  await loadProviders();
 }
 
 window.addEventListener("load", () => {
   checkPuter();
-  if (window.puter?.auth?.isSignedIn?.()) refreshModelCatalogue();
+  if (!state.catalogue && window.puter?.ai) loadProviders();
 });
 
 initialize().catch((error) => {

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.config import ModelOption, configured_models, database_path, maximum_file_size
+from app.config import database_path, maximum_file_size
 from app.database import (
     get_selected_project,
     initialize_database,
@@ -36,7 +36,11 @@ class RequestLog(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: UUID
-    model: str = Field(min_length=1, max_length=160)
+    model: str = Field(
+        min_length=1,
+        max_length=160,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    )
     duration_ms: int = Field(ge=0, le=86_400_000)
     success: bool
     prompt_chars: int = Field(ge=0, le=1_000_000)
@@ -77,10 +81,8 @@ class ToolExecution(BaseModel):
 
 def create_app(
     *,
-    models: tuple[ModelOption, ...] | None = None,
     db_path: Path | None = None,
 ) -> FastAPI:
-    selected_models = models if models is not None else configured_models()
     selected_db = db_path if db_path is not None else database_path()
 
     @asynccontextmanager
@@ -95,7 +97,6 @@ def create_app(
         redoc_url=None,
         lifespan=lifespan,
     )
-    application.state.models = selected_models
     application.state.db_path = selected_db
     application.add_middleware(
         TrustedHostMiddleware,
@@ -106,12 +107,6 @@ def create_app(
     @application.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
-
-    @application.get("/api/config")
-    def config() -> dict[str, list[dict[str, str]]]:
-        return {
-            "models": [{"label": model.label, "id": model.id} for model in selected_models]
-        }
 
     @application.middleware("http")
     async def enforce_same_origin_for_writes(request: Request, call_next):
@@ -226,10 +221,6 @@ def create_app(
 
     @application.post("/api/requests", status_code=201)
     def record_request(entry: RequestLog, request: Request) -> dict[str, object]:
-        model_ids = {model.id for model in request.app.state.models}
-        if entry.model not in model_ids:
-            raise HTTPException(status_code=422, detail="Model is not in the configured model list.")
-
         payload = entry.model_dump()
         payload["request_id"] = str(entry.request_id)
         try:

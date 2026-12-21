@@ -4,19 +4,12 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import ModelOption
 from app.main import create_app
-
-
-MODEL_ID = "deepseek/deepseek-v4-flash"
 
 
 def make_client(tmp_path):
     database = tmp_path / "lab-data" / "experiments.sqlite3"
-    application = create_app(
-        models=(ModelOption("DeepSeek V4 Flash", MODEL_ID),),
-        db_path=database,
-    )
+    application = create_app(db_path=database)
     return TestClient(application, base_url="http://localhost"), database
 
 

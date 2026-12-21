@@ -108,11 +108,29 @@
             <p class="eyebrow">EXPERIMENT WORKSPACE</p>
             <h1 id="conversation-title">Conversation</h1>
           </div>
-          <label class="model-picker">
-            <span>Model</span>
-            <select id="model-select" aria-label="Select AI model" disabled></select>
-          </label>
+          <div class="catalogue-controls" aria-label="Puter model catalogue">
+            <label class="model-picker">
+              <span>Provider</span>
+              <select id="provider-select" aria-label="Filter models by provider" disabled></select>
+            </label>
+            <label class="model-picker">
+              <span>Model</span>
+              <select id="model-select" aria-label="Select AI model" disabled></select>
+            </label>
+            <button id="refresh-catalogue" class="icon-button" type="button" aria-label="Refresh model catalogue" disabled>
+              R
+            </button>
+          </div>
         </div>
+
+        <section class="model-catalogue" aria-label="Model information">
+          <label class="model-search">
+            <span class="visually-hidden">Search models</span>
+            <input id="model-search" type="search" maxlength="200" placeholder="Search models" disabled>
+          </label>
+          <p id="catalogue-status" class="catalogue-status" role="status">Waiting for Puter.js…</p>
+          <dl id="model-details" class="model-details"></dl>
+        </section>
 
         <div id="error-banner" class="error-banner" role="alert" hidden></div>
         <div id="conversation" class="conversation" aria-live="polite">
