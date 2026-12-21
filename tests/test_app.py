@@ -34,12 +34,15 @@ def test_dashboard_and_static_frontend_load(tmp_path):
     with make_client(tmp_path) as client:
         dashboard = client.get("/")
         javascript = client.get("/static/app.js")
+        agent_module = client.get("/static/agent.mjs")
 
     assert dashboard.status_code == 200
     assert "Puter AI Coding Lab" in dashboard.text
     assert "/static/app.js" in dashboard.text
     assert javascript.status_code == 200
-    assert "puter.ai.chat" in javascript.text
+    assert "runAgentTurn" in javascript.text
+    assert agent_module.status_code == 200
+    assert "puter.ai.chat" in agent_module.text
 
 
 def test_model_configuration_is_exposed_and_customizable(tmp_path):

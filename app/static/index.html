@@ -7,7 +7,7 @@
     <title>Puter AI Coding Lab</title>
     <link rel="stylesheet" href="/static/styles.css">
     <script defer src="https://js.puter.com/v2/"></script>
-    <script defer src="/static/app.js"></script>
+    <script type="module" src="/static/app.js"></script>
   </head>
   <body>
     <header class="topbar">
@@ -18,6 +18,7 @@
       <div class="topbar-status">
         <span id="backend-status" class="status-pill status-pending">Checking local backend</span>
         <span id="auth-status" class="status-pill status-neutral">Checking Puter</span>
+        <span id="project-indicator" class="status-pill status-neutral">No project selected</span>
         <button id="auth-button" class="button button-secondary" type="button" disabled>
           Sign in with Puter
         </button>
@@ -25,6 +26,82 @@
     </header>
 
     <main class="layout">
+      <aside class="project-panel" aria-label="Project tools">
+        <section class="project-section" aria-labelledby="project-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">LOCAL SOURCE</p>
+              <h2 id="project-title">Project</h2>
+            </div>
+          </div>
+          <p id="project-name" class="project-name">No project selected</p>
+          <p id="project-path" class="project-path">Choose a local directory to enable read-only project tools.</p>
+          <form id="project-form" class="project-form">
+            <label for="project-path-input">Project directory path</label>
+            <input
+              id="project-path-input"
+              name="path"
+              type="text"
+              maxlength="4096"
+              placeholder="/path/to/project"
+              autocomplete="off"
+              required
+            >
+            <button id="project-submit" class="button button-primary" type="submit">Open project</button>
+          </form>
+          <p id="project-message" class="project-message" role="status"></p>
+        </section>
+
+        <section class="explorer-section" aria-labelledby="explorer-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">READ-ONLY</p>
+              <h2 id="explorer-title">Explorer</h2>
+            </div>
+            <button id="refresh-tree" class="icon-button" type="button" aria-label="Refresh project files" disabled>
+              R
+            </button>
+          </div>
+          <p id="explorer-status" class="history-caption">Select a project to browse its files.</p>
+          <nav id="file-tree" class="file-tree" aria-label="Project files"></nav>
+        </section>
+
+        <section class="search-section" aria-labelledby="search-title">
+          <h2 id="search-title">Search project</h2>
+          <form id="search-form" class="search-form">
+            <label class="visually-hidden" for="search-query">Search text or filename</label>
+            <input id="search-query" type="search" maxlength="500" placeholder="Text or filename" required disabled>
+            <div class="search-options">
+              <label for="search-scope" class="visually-hidden">Search in</label>
+              <select id="search-scope" aria-label="Search in" disabled>
+                <option value="both">Files and content</option>
+                <option value="content">Content only</option>
+                <option value="filename">Filenames only</option>
+              </select>
+              <label class="case-option">
+                <input id="search-case" type="checkbox" checked disabled>
+                Match case
+              </label>
+            </div>
+            <label class="visually-hidden" for="search-extensions">File extensions filter</label>
+            <input id="search-extensions" type="text" maxlength="300" placeholder="Extensions: .py, .js" disabled>
+            <button id="search-submit" class="button button-secondary" type="submit" disabled>Search</button>
+          </form>
+          <ol id="search-results" class="search-results" aria-live="polite"></ol>
+        </section>
+
+        <section class="preview-section" aria-labelledby="preview-title">
+          <div class="preview-heading">
+            <div>
+              <p class="eyebrow">FILE PREVIEW</p>
+              <h2 id="preview-title">No file selected</h2>
+            </div>
+            <span id="preview-meta" class="preview-meta"></span>
+          </div>
+          <pre id="file-preview-content" class="file-preview-content">Choose a text file to preview it.</pre>
+        </section>
+      </aside>
+
       <section class="workspace" aria-labelledby="conversation-title">
         <div class="workspace-heading">
           <div>
@@ -41,8 +118,8 @@
         <div id="conversation" class="conversation" aria-live="polite">
           <div class="empty-state" id="empty-state">
             <div class="empty-icon" aria-hidden="true">AI</div>
-            <h2>Start a conversation</h2>
-            <p>Ask a coding question. AI requests go directly from this browser to Puter.js.</p>
+            <h2>Inspect a codebase with AI</h2>
+            <p>Select a project, sign in with Puter, then ask a question. The model can request read-only tools for that project.</p>
           </div>
         </div>
 

@@ -1,7 +1,11 @@
+import { runAgentTurn } from "./agent.mjs";
+
 const state = {
   models: [],
   messages: [],
+  project: null,
   controller: null,
+  toolActivities: new Map(),
 };
 
 const elements = {
@@ -12,11 +16,30 @@ const elements = {
   conversation: document.querySelector("#conversation"),
   emptyState: document.querySelector("#empty-state"),
   errorBanner: document.querySelector("#error-banner"),
+  explorerStatus: document.querySelector("#explorer-status"),
+  filePreview: document.querySelector("#file-preview-content"),
+  fileTree: document.querySelector("#file-tree"),
   historyList: document.querySelector("#history-list"),
   messageInput: document.querySelector("#message-input"),
   modelSelect: document.querySelector("#model-select"),
+  previewMeta: document.querySelector("#preview-meta"),
+  previewTitle: document.querySelector("#preview-title"),
+  projectForm: document.querySelector("#project-form"),
+  projectIndicator: document.querySelector("#project-indicator"),
+  projectMessage: document.querySelector("#project-message"),
+  projectName: document.querySelector("#project-name"),
+  projectPath: document.querySelector("#project-path"),
+  projectPathInput: document.querySelector("#project-path-input"),
+  projectSubmit: document.querySelector("#project-submit"),
   refreshHistory: document.querySelector("#refresh-history"),
+  refreshTree: document.querySelector("#refresh-tree"),
   requestDuration: document.querySelector("#request-duration"),
+  searchCase: document.querySelector("#search-case"),
+  searchExtensions: document.querySelector("#search-extensions"),
+  searchForm: document.querySelector("#search-form"),
+  searchQuery: document.querySelector("#search-query"),
+  searchResults: document.querySelector("#search-results"),
+  searchScope: document.querySelector("#search-scope"),
   sendButton: document.querySelector("#send-button"),
   stopButton: document.querySelector("#stop-button"),
   tokenUsage: document.querySelector("#token-usage"),
@@ -40,12 +63,44 @@ function clearError() {
 function updateControls() {
   const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
   const busy = state.controller !== null;
+  const hasProject = Boolean(state.project?.available);
+
   elements.authButton.disabled = !window.puter?.auth || busy;
   elements.authButton.textContent = signedIn ? "Signed in with Puter" : "Sign in with Puter";
-  elements.messageInput.disabled = !signedIn || busy || state.models.length === 0;
+  elements.messageInput.disabled = !signedIn || !hasProject || busy || state.models.length === 0;
   elements.modelSelect.disabled = busy || state.models.length === 0;
-  elements.sendButton.disabled = !signedIn || busy || state.models.length === 0;
+  elements.sendButton.disabled = !signedIn || !hasProject || busy || state.models.length === 0;
   elements.stopButton.disabled = !busy;
+
+  elements.projectPathInput.disabled = busy;
+  elements.projectSubmit.disabled = busy;
+  elements.refreshTree.disabled = !hasProject || busy;
+  for (const element of [
+    elements.searchQuery,
+    elements.searchScope,
+    elements.searchCase,
+    elements.searchExtensions,
+    elements.searchForm.querySelector("button[type='submit']"),
+  ]) {
+    element.disabled = !hasProject || busy;
+  }
+}
+
+function projectApiError(response, data) {
+  if (typeof data?.detail === "string") return data.detail;
+  return `Local project request failed (HTTP ${response.status}).`;
+}
+
+async function jsonRequest(url, options = {}) {
+  const response = await fetch(url, options);
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error(`Local project request returned an invalid response (HTTP ${response.status}).`);
+  }
+  if (!response.ok) throw new Error(projectApiError(response, data));
+  return data;
 }
 
 function renderMessage(role, text) {
@@ -65,6 +120,280 @@ function renderMessage(role, text) {
   elements.conversation.append(message);
   elements.conversation.scrollTop = elements.conversation.scrollHeight;
   return content;
+}
+
+function resetConversation() {
+  state.messages = [];
+  state.toolActivities.clear();
+  elements.conversation.replaceChildren(elements.emptyState);
+  elements.emptyState.hidden = false;
+  elements.requestDuration.textContent = "No requests yet";
+  elements.tokenUsage.textContent = "";
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function setProject(project) {
+  state.project = project;
+  if (!project) {
+    elements.projectName.textContent = "No project selected";
+    elements.projectPath.textContent = "Choose a local directory to enable read-only project tools.";
+    elements.projectPathInput.value = "";
+    setStatus(elements.projectIndicator, "No project selected", "neutral");
+    elements.fileTree.replaceChildren();
+    elements.searchResults.replaceChildren();
+    elements.previewTitle.textContent = "No file selected";
+    elements.previewMeta.textContent = "";
+    elements.filePreview.textContent = "Choose a text file to preview it.";
+    elements.explorerStatus.textContent = "Select a project to browse its files.";
+  } else {
+    elements.projectName.textContent = project.name;
+    elements.projectPath.textContent = project.path;
+    elements.projectPathInput.value = project.path;
+    setStatus(
+      elements.projectIndicator,
+      project.available ? `Project: ${project.name}` : "Project unavailable",
+      project.available ? "connected" : "error",
+    );
+    if (!project.available) {
+      elements.explorerStatus.textContent = "This directory is no longer available. Select it again to continue.";
+    }
+  }
+  updateControls();
+}
+
+async function loadProject() {
+  const data = await jsonRequest("/api/project");
+  setProject(data.project);
+  if (state.project?.available) await loadTree();
+}
+
+async function selectProject(path) {
+  elements.projectMessage.textContent = "Validating directory…";
+  try {
+    const data = await jsonRequest("/api/project", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    setProject(data.project);
+    resetConversation();
+    elements.searchResults.replaceChildren();
+    elements.projectMessage.textContent = "Project opened. AI tools are read-only.";
+    await loadTree();
+  } catch (error) {
+    elements.projectMessage.textContent = error.message;
+  }
+}
+
+function createTreeEntry(entry, depth = 0) {
+  const item = document.createElement("li");
+  item.className = `tree-entry${entry.kind === "directory" ? " tree-directory" : " tree-file"}`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tree-button";
+  button.title = entry.path;
+  button.setAttribute("role", "treeitem");
+  button.setAttribute("aria-level", String(depth + 1));
+
+  const label = document.createElement("span");
+  label.className = "tree-label";
+  label.textContent = `${entry.kind === "directory" ? "[DIR] " : ""}${entry.name}`;
+  button.append(label);
+  const size = document.createElement("span");
+  size.className = "tree-size";
+  size.textContent = entry.kind === "file" ? formatBytes(entry.size_bytes) : "";
+  button.append(size);
+  item.append(button);
+
+  if (entry.kind === "directory") {
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", async () => {
+      const expanded = button.getAttribute("aria-expanded") === "true";
+      if (expanded) {
+        item.querySelector(":scope > .tree-children")?.remove();
+        button.setAttribute("aria-expanded", "false");
+        return;
+      }
+      button.setAttribute("aria-expanded", "true");
+      const children = document.createElement("ul");
+      children.className = "tree-children";
+      children.setAttribute("role", "group");
+      item.append(children);
+      try {
+        await populateTree(entry.path, children, depth + 1);
+      } catch (error) {
+        button.setAttribute("aria-expanded", "false");
+        children.remove();
+        elements.explorerStatus.textContent = error.message;
+      }
+    });
+  } else {
+    button.addEventListener("click", () => previewFile(entry.path));
+  }
+  return item;
+}
+
+async function populateTree(path, container, depth = 0) {
+  const query = new URLSearchParams({ path });
+  const data = await jsonRequest(`/api/project/tree?${query}`);
+  for (const entry of data.entries) container.append(createTreeEntry(entry, depth));
+  if (data.truncated) {
+    const more = document.createElement("li");
+    more.className = "tree-truncated";
+    more.textContent = "Directory listing truncated.";
+    container.append(more);
+  }
+  return data.entries.length;
+}
+
+async function loadTree() {
+  if (!state.project?.available) return;
+  elements.fileTree.replaceChildren();
+  elements.explorerStatus.textContent = "Loading project files…";
+  const root = document.createElement("ul");
+  root.className = "tree-list";
+  root.setAttribute("role", "tree");
+  elements.fileTree.append(root);
+  const count = await populateTree("", root);
+  elements.explorerStatus.textContent = count
+    ? `${count} top-level entries. Excluded files and symbolic links are hidden.`
+    : "This project directory is empty.";
+}
+
+async function previewFile(path) {
+  elements.previewTitle.textContent = path;
+  elements.previewMeta.textContent = "Loading…";
+  elements.filePreview.textContent = "";
+  try {
+    const query = new URLSearchParams({ path });
+    const data = await jsonRequest(`/api/project/file?${query}`);
+    const lines = data.content.split(/\r?\n/);
+    elements.filePreview.textContent = lines
+      .map((line, index) => `${data.line_start + index}  ${line}`)
+      .join("\n");
+    elements.previewMeta.textContent = `${formatBytes(data.size_bytes)}${data.extension || ""}`;
+  } catch (error) {
+    elements.filePreview.textContent = error.message;
+    elements.previewMeta.textContent = "Unavailable";
+  }
+}
+
+function renderSearchResults(data) {
+  elements.searchResults.replaceChildren();
+  if (data.matches.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "search-empty";
+    empty.textContent = "No matches found.";
+    elements.searchResults.append(empty);
+    return;
+  }
+  for (const match of data.matches) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "search-result";
+    const location = document.createElement("span");
+    location.className = "search-result-path";
+    location.textContent = `${match.path}${match.line ? `:${match.line}` : ""}`;
+    button.append(location);
+    if (match.snippet) {
+      const snippet = document.createElement("span");
+      snippet.className = "search-result-snippet";
+      snippet.textContent = match.snippet;
+      button.append(snippet);
+    }
+    button.addEventListener("click", () => previewFile(match.path));
+    item.append(button);
+    elements.searchResults.append(item);
+  }
+  if (data.truncated) {
+    const note = document.createElement("li");
+    note.className = "search-empty";
+    note.textContent = `Showing the first ${data.matches.length} matches; results were truncated.`;
+    elements.searchResults.append(note);
+  }
+}
+
+async function searchProject(event) {
+  event.preventDefault();
+  clearError();
+  const query = elements.searchQuery.value.trim();
+  if (!query || !state.project?.available) return;
+  elements.searchResults.replaceChildren();
+  const searching = document.createElement("li");
+  searching.className = "search-empty";
+  searching.textContent = `Searching project for "${query}"…`;
+  elements.searchResults.append(searching);
+  const extensions = elements.searchExtensions.value
+    .split(",")
+    .map((extension) => extension.trim())
+    .filter(Boolean);
+  try {
+    const data = await jsonRequest("/api/project/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query,
+        search_in: elements.searchScope.value,
+        case_sensitive: elements.searchCase.checked,
+        extensions,
+      }),
+    });
+    renderSearchResults(data);
+  } catch (error) {
+    searching.textContent = error.message;
+  }
+}
+
+function toolActivityLabel(activity) {
+  const args = activity.arguments || {};
+  if (activity.name === "read_file") return `Read file: ${args.path || "(missing path)"}`;
+  if (activity.name === "get_file_info") return `Inspect file: ${args.path || "(missing path)"}`;
+  if (activity.name === "list_directory") return `List directory: ${args.path || "project root"}`;
+  if (activity.name === "search_files") return `Search for "${args.query || ""}" (${args.search_in || "both"})`;
+  if (activity.name === "get_project_structure") return "Inspect project structure";
+  return `Requested tool: ${activity.name}`;
+}
+
+function updateToolActivity(activity) {
+  let entry = state.toolActivities.get(activity.id);
+  if (!entry) {
+    entry = document.createElement("div");
+    entry.className = "tool-activity";
+    const label = document.createElement("span");
+    label.className = "tool-activity-label";
+    label.textContent = toolActivityLabel(activity);
+    const status = document.createElement("span");
+    status.className = "tool-activity-status";
+    entry.append(label, status);
+    state.toolActivities.set(activity.id, entry);
+    elements.conversation.append(entry);
+  }
+  const status = entry.querySelector(".tool-activity-status");
+  if (activity.status === "running") {
+    entry.classList.add("tool-running");
+    status.textContent = "Running";
+  } else {
+    entry.classList.remove("tool-running");
+    entry.classList.toggle("tool-failed", activity.status === "error");
+    if (activity.status === "error") {
+      status.textContent = `Error: ${activity.result?.error || "Tool failed"}`;
+    } else {
+      const result = activity.result?.result;
+      const count = Array.isArray(result?.entries)
+        ? `${result.entries.length} entries`
+        : Array.isArray(result?.matches)
+          ? `${result.matches.length} matches`
+          : null;
+      status.textContent = count ? `Complete · ${count}` : "Complete";
+    }
+  }
+  elements.conversation.scrollTop = elements.conversation.scrollHeight;
 }
 
 function errorCodeFor(error) {
@@ -213,16 +542,22 @@ async function sendMessage(event) {
   event.preventDefault();
   clearError();
   const content = elements.messageInput.value.trim();
-  if (!content || state.controller) return;
+  if (!content || state.controller || !state.project?.available) return;
 
-  const messages = [...state.messages, { role: "user", content }];
-  const promptChars = messages.reduce((total, message) => total + message.content.length, 0);
-  if (promptChars > 100_000) {
-    showError("This conversation has reached the 100,000 character request limit. Start a new browser session to continue.");
+  const userMessage = { role: "user", content };
+  const project = state.project;
+  const systemMessage = {
+    role: "system",
+    content: `You are a read-only coding research assistant for the selected project "${project.name}". Use the provided project tools to inspect actual source files before answering questions about project structure or behavior. Never claim to have read a file unless a read_file tool call succeeded. All paths are relative to the selected project root; project tools cannot modify files or run commands.`,
+  };
+  const messages = [systemMessage, ...state.messages, userMessage];
+  const promptChars = JSON.stringify(messages).length;
+  if (promptChars > 1_000_000) {
+    showError("This conversation reached the 1,000,000 character limit. Start a new conversation to continue.");
     return;
   }
 
-  state.messages = messages;
+  state.messages.push(userMessage);
   renderMessage("user", content);
   elements.messageInput.value = "";
   const assistantContent = renderMessage("assistant", "");
@@ -237,46 +572,39 @@ async function sendMessage(event) {
   let responseText = "";
   let errorCode = null;
   let failureMessage = "";
+  let loggedPromptChars = promptChars;
   try {
-    const stream = await window.puter.ai.chat(messages, {
+    const result = await runAgentTurn({
+      puter: window.puter,
+      messages,
       model,
-      stream: true,
+      projectId: project.id,
       signal: controller.signal,
-    });
-    if (!stream || typeof stream[Symbol.asyncIterator] !== "function") {
-      throw new Error("Puter returned a non-streaming response for a streaming request.");
-    }
-    for await (const chunk of stream) {
-      if (chunk.type === "error") {
-        const error = new Error(chunk.message || "The model stream returned an error.");
-        error.code = chunk.code;
-        throw error;
-      }
-      if (chunk.type === "text" && typeof chunk.text === "string") {
-        responseText += chunk.text;
+      onText: (chunk) => {
+        responseText += chunk;
         assistantContent.textContent = responseText;
         elements.conversation.scrollTop = elements.conversation.scrollHeight;
-      }
-      if (chunk.type === "usage" && chunk.usageDetails) {
-        const { inputTokens, outputTokens } = chunk.usageDetails;
+      },
+      onTool: updateToolActivity,
+      onUsage: (usage) => {
+        const { inputTokens, outputTokens } = usage;
         if (Number.isFinite(inputTokens) && Number.isFinite(outputTokens)) {
           elements.tokenUsage.textContent = `${inputTokens} in / ${outputTokens} out`;
         }
-      }
-    }
-    if (!responseText) {
+      },
+      onLimitReached: showError,
+    });
+    responseText = result.responseText;
+    state.messages = result.messages.filter((message) => message.role !== "system");
+    loggedPromptChars = JSON.stringify(result.messages).length;
+    if (!responseText && !result.exhausted) {
       assistantContent.textContent = "The model returned no text.";
       responseText = assistantContent.textContent;
     }
-    state.messages.push({ role: "assistant", content: responseText });
   } catch (error) {
     errorCode = errorCodeFor(error);
     failureMessage = errorMessageFor(error);
-    if (responseText) {
-      state.messages.push({ role: "assistant", content: responseText });
-    } else {
-      assistantContent.closest(".message")?.remove();
-    }
+    if (!responseText) assistantContent.closest(".message")?.remove();
     if (errorCode !== "cancelled") showError(failureMessage);
     else elements.requestDuration.textContent = "Request stopped";
   } finally {
@@ -292,7 +620,7 @@ async function sendMessage(event) {
         model,
         duration_ms: durationMs,
         success: errorCode === null,
-        prompt_chars: promptChars,
+        prompt_chars: Math.min(1_000_000, loggedPromptChars),
         response_chars: responseText.length,
         error_code: errorCode,
       });
@@ -305,16 +633,31 @@ async function sendMessage(event) {
 elements.authButton.addEventListener("click", signIn);
 elements.chatForm.addEventListener("submit", sendMessage);
 elements.stopButton.addEventListener("click", () => state.controller?.abort());
+elements.projectForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  selectProject(elements.projectPathInput.value.trim());
+});
+elements.refreshTree.addEventListener("click", () => {
+  loadTree().catch((error) => {
+    elements.explorerStatus.textContent = error.message;
+  });
+});
+elements.searchForm.addEventListener("submit", searchProject);
 elements.refreshHistory.addEventListener("click", () => {
   loadHistory().catch((error) => showError(error.message));
 });
 
 async function initialize() {
-  await Promise.all([checkBackend(), loadConfiguration()]);
+  await Promise.all([checkBackend(), loadConfiguration(), loadProject()]);
   loadHistory().catch((error) => showError(error.message));
   checkPuter();
   if (window.puter?.auth?.isSignedIn?.()) refreshModelCatalogue();
 }
+
+window.addEventListener("load", () => {
+  checkPuter();
+  if (window.puter?.auth?.isSignedIn?.()) refreshModelCatalogue();
+});
 
 initialize().catch((error) => {
   showError(error.message);
