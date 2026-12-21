@@ -38,20 +38,20 @@ const state = {
   proposalSummaries: [],
   proposalWaiters: new Map(),
   pendingChangeActions: new Set(),
+  sidebarCollapsed: false,
 };
 
 const elements = {
   authButton: document.querySelector("#auth-button"),
-  authStatus: document.querySelector("#auth-status"),
-  backendStatus: document.querySelector("#backend-status"),
+  authStatus: document.querySelector("#status-auth"),
+  backendStatus: document.querySelector("#status-backend"),
   browseProject: document.querySelector("#browse-project"),
   chatForm: document.querySelector("#chat-form"),
   catalogueStatus: document.querySelector("#catalogue-status"),
-  conversationContent: document.querySelector("#conversation-content"),
   conversationHeading: document.querySelector("#conversation-heading"),
   conversationList: document.querySelector("#conversation-list"),
   conversationStatus: document.querySelector("#conversation-status"),
-  conversation: document.querySelector("#conversation"),
+  transcript: document.querySelector("#transcript"),
   changeHistoryList: document.querySelector("#change-history-list"),
   changeProposalList: document.querySelector("#change-proposal-list"),
   changeReview: document.querySelector("#change-review"),
@@ -65,19 +65,19 @@ const elements = {
   messageInput: document.querySelector("#message-input"),
   modelSelect: document.querySelector("#model-select"),
   newConversation: document.querySelector("#new-conversation"),
-  pendingChanges: document.querySelector("#pending-changes"),
   modelDetails: document.querySelector("#model-details"),
   modelSearch: document.querySelector("#model-search"),
   providerSelect: document.querySelector("#provider-select"),
   previewMeta: document.querySelector("#preview-meta"),
   previewTitle: document.querySelector("#preview-title"),
   projectForm: document.querySelector("#project-form"),
-  projectIndicator: document.querySelector("#project-indicator"),
+  projectIndicator: document.querySelector("#status-project"),
   projectMessage: document.querySelector("#project-message"),
   projectName: document.querySelector("#project-name"),
   projectPath: document.querySelector("#project-path"),
   projectPathInput: document.querySelector("#project-path-input"),
   projectSubmit: document.querySelector("#project-submit"),
+  projectCancel: document.querySelector("#project-cancel"),
   refreshHistory: document.querySelector("#refresh-history"),
   refreshCatalogue: document.querySelector("#refresh-catalogue"),
   refreshChangeHistory: document.querySelector("#refresh-change-history"),
@@ -90,19 +90,29 @@ const elements = {
   searchResults: document.querySelector("#search-results"),
   searchScope: document.querySelector("#search-scope"),
   sendButton: document.querySelector("#send-button"),
+  sidebarToggle: document.querySelector("#sidebar-toggle"),
+  shellSidebar: document.querySelector("#shell-sidebar"),
   stopButton: document.querySelector("#stop-button"),
-  statusBar: document.querySelector("#status-bar"),
-  statusDot: document.querySelector("#status-dot"),
-  statusModel: document.querySelector("#status-model"),
+  statusBar: document.querySelector("#status-strip"),
+  statusDotBackend: document.querySelector("#status-dot-backend"),
+  statusBackend: document.querySelector("#status-backend"),
+  statusDotAuth: document.querySelector("#status-dot-auth"),
+  statusAuth: document.querySelector("#status-auth"),
+  statusDotProject: document.querySelector("#status-dot-project"),
   statusProject: document.querySelector("#status-project"),
+  statusModel: document.querySelector("#status-model"),
   statusTokens: document.querySelector("#status-tokens"),
   tokenUsage: document.querySelector("#token-usage"),
-  toggleConversations: document.querySelector("#toggle-conversations"),
+  sessionTitle: document.querySelector("#session-title"),
 };
 
-function setStatus(element, label, tone) {
-  element.textContent = label;
-  element.className = `status-pill status-${tone}`;
+function setStatusDot(dotElement, labelElement, connected) {
+  if (dotElement) {
+    dotElement.className = `status-dot${connected ? " connected" : ""}`;
+  }
+  if (labelElement) {
+    labelElement.textContent = connected ? (labelElement.dataset.connected || "") : labelElement.textContent;
+  }
 }
 
 function showError(message) {
@@ -115,6 +125,16 @@ function clearError() {
   elements.errorBanner.hidden = true;
 }
 
+function toggleSidebar() {
+  state.sidebarCollapsed = !state.sidebarCollapsed;
+  if (elements.shellSidebar) {
+    elements.shellSidebar.classList.toggle("collapsed", state.sidebarCollapsed);
+  }
+  if (elements.sidebarToggle) {
+    elements.sidebarToggle.setAttribute("aria-expanded", String(!state.sidebarCollapsed));
+  }
+}
+
 function updateControls() {
   const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
   const busy = state.controller !== null;
@@ -122,7 +142,7 @@ function updateControls() {
   const hasSelectedModel = Boolean(elements.modelSelect.value);
 
   elements.authButton.disabled = !window.puter?.auth || busy;
-  elements.authButton.textContent = signedIn ? "Signed in with Puter" : "Sign in with Puter";
+  elements.authButton.textContent = signedIn ? "Signed in" : "Sign in";
   elements.messageInput.disabled = !signedIn || !hasProject || busy || state.catalogueLoading || !hasSelectedModel;
   elements.newConversation.disabled = busy || !hasProject || !hasSelectedModel;
   elements.modelSelect.disabled = busy || state.catalogueLoading || elements.modelSelect.options.length === 0;
@@ -148,7 +168,40 @@ function updateControls() {
   ]) {
     element.disabled = !hasProject || busy;
   }
-  updateStatusBar();
+
+  updateStatusStrip();
+}
+
+function updateStatusStrip() {
+  const project = state.project;
+  const model = elements.modelSelect.value || state.conversation?.model_id;
+  const provider = elements.providerSelect.value || state.conversation?.provider_id;
+  const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
+  const busy = state.controller !== null;
+
+  if (elements.statusDotBackend && elements.statusBackend) {
+    const ok = Boolean(window.puter); // backend reachable is assumed if app loaded
+    elements.statusDotBackend.className = `status-dot${ok ? " connected" : ""}`;
+    elements.statusBackend.textContent = ok ? "Backend" : "Backend";
+  }
+  if (elements.statusDotAuth && elements.statusAuth) {
+    elements.statusDotAuth.className = `status-dot${signedIn ? " connected" : ""}`;
+    elements.statusAuth.textContent = signedIn ? "Puter" : "Puter";
+  }
+  if (elements.statusDotProject && elements.statusProject) {
+    const connected = project?.available;
+    elements.statusDotProject.className = `status-dot${connected ? " connected" : ""}`;
+    elements.statusProject.textContent = connected ? (project ? project.name : "Project") : "No project";
+  }
+  if (elements.statusModel) {
+    elements.statusModel.textContent = model ? `${provider ? `${provider} · ` : ""}${model}` : "No model";
+  }
+  if (elements.statusTokens) {
+    elements.statusTokens.textContent = elements.tokenUsage.textContent || "—";
+  }
+  if (elements.sessionTitle) {
+    elements.sessionTitle.textContent = state.conversation?.title || "No session";
+  }
 }
 
 function projectApiError(response, data) {
@@ -179,9 +232,9 @@ function renderMessage(role, text) {
     label.textContent = "Assistant";
     message.append(label);
     copyButton = document.createElement("button");
-    copyButton.className = "message-copy";
+    copyButton.className = "button ghost compact";
     copyButton.type = "button";
-    copyButton.textContent = "Copy response";
+    copyButton.textContent = "Copy";
     copyButton.setAttribute("aria-label", "Copy assistant response");
     copyButton.disabled = !text;
     copyButton.addEventListener("click", async () => {
@@ -189,13 +242,14 @@ function renderMessage(role, text) {
         if (!navigator.clipboard?.writeText) {
           throw new Error("Clipboard access is unavailable in this browser.");
         }
-        await navigator.clipboard.writeText(content.textContent);
+        const content = message.querySelector(".message-content");
+        await navigator.clipboard.writeText(content ? content.textContent : "");
         copyButton.textContent = "Copied";
         window.setTimeout(() => {
-          copyButton.textContent = "Copy response";
+          copyButton.textContent = "Copy";
         }, 1500);
       } catch {
-        copyButton.textContent = "Copy failed";
+        copyButton.textContent = "Failed";
         copyButton.title = "Clipboard access failed. Select and copy the response manually.";
       }
     });
@@ -205,18 +259,19 @@ function renderMessage(role, text) {
   content.textContent = text;
   if (copyButton) message.append(copyButton);
   message.append(content);
-  elements.conversation.append(message);
-  elements.conversation.scrollTop = elements.conversation.scrollHeight;
+  elements.transcript.append(message);
+  elements.transcript.scrollTop = elements.transcript.scrollHeight;
   return content;
 }
 
 function resetConversation() {
   state.messages = [];
   state.toolActivities.clear();
-  elements.conversation.replaceChildren(elements.emptyState);
+  elements.transcript.replaceChildren(elements.emptyState);
   elements.emptyState.hidden = false;
   elements.requestDuration.textContent = "No requests yet";
   elements.tokenUsage.textContent = "";
+  updateStatusStrip();
 }
 
 function setConversationStatus(status) {
@@ -230,7 +285,7 @@ function setConversationStatus(status) {
   if (status === "interrupted") {
     elements.conversationStatus.classList.add("conversation-status-interrupted");
     elements.conversationStatus.textContent =
-      "This conversation has an interrupted request. Previous messages and completed tool results are restored; you can continue.";
+      "This session has an interrupted request. Previous messages and completed tool results are restored; you can continue.";
   } else {
     elements.conversationStatus.textContent = "A request is in progress…";
   }
@@ -238,6 +293,7 @@ function setConversationStatus(status) {
 
 function updateConversationHeading() {
   elements.conversationHeading.textContent = state.conversation?.title || "Conversation";
+  updateStatusStrip();
 }
 
 function relativeConversationTime(timestamp) {
@@ -255,10 +311,9 @@ function formatBytes(bytes) {
 function setProject(project) {
   state.project = project;
   if (!project) {
-    elements.projectName.textContent = "No project selected";
+    elements.projectName.textContent = "No project";
     elements.projectPath.textContent = "Choose a local directory to enable project tools.";
     elements.projectPathInput.value = "";
-    setStatus(elements.projectIndicator, "No project selected", "neutral");
     elements.fileTree.replaceChildren();
     elements.searchResults.replaceChildren();
     elements.previewTitle.textContent = "No file selected";
@@ -269,41 +324,11 @@ function setProject(project) {
     elements.projectName.textContent = project.name;
     elements.projectPath.textContent = project.path;
     elements.projectPathInput.value = project.path;
-    setStatus(
-      elements.projectIndicator,
-      project.available ? `Project: ${project.name}` : "Project unavailable",
-      project.available ? "connected" : "error",
-    );
     if (!project.available) {
       elements.explorerStatus.textContent = "This directory is no longer available. Select it again to continue.";
     }
   }
   updateControls();
-  updateStatusBar();
-}
-
-function updateStatusBar() {
-  const project = state.project;
-  const model = elements.modelSelect.value || state.conversation?.model_id;
-  const provider = elements.providerSelect.value || state.conversation?.provider_id;
-  const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
-  const busy = state.controller !== null;
-
-  if (elements.statusBar) elements.statusBar.hidden = !signedIn;
-  if (elements.statusModel) {
-    elements.statusModel.textContent = model ? `${provider ? `${provider} · ` : ""}${model}` : "No model";
-  }
-  if (elements.statusProject) {
-    elements.statusProject.textContent = project?.available ? project.name : "No project";
-  }
-  if (elements.statusDot) {
-    elements.statusDot.className = "status-dot";
-    if (busy || project?.available) elements.statusDot.classList.add("connected");
-    else elements.statusDot.classList.add("error");
-  }
-  if (elements.statusTokens) {
-    elements.statusTokens.textContent = elements.tokenUsage.textContent || "—";
-  }
 }
 
 async function loadProject() {
@@ -368,7 +393,7 @@ function createTreeEntry(entry, depth = 0) {
 
   const label = document.createElement("span");
   label.className = "tree-label";
-  label.textContent = `${entry.kind === "directory" ? "[DIR] " : ""}${entry.name}`;
+  label.textContent = `${entry.kind === "directory" ? "" : ""}${entry.name}`;
   button.append(label);
   const size = document.createElement("span");
   size.className = "tree-size";
@@ -410,7 +435,6 @@ async function populateTree(path, container, depth = 0) {
   for (const entry of data.entries) container.append(createTreeEntry(entry, depth));
   if (data.truncated) {
     const more = document.createElement("li");
-    more.className = "tree-truncated";
     more.textContent = "Directory listing truncated.";
     container.append(more);
   }
@@ -442,7 +466,7 @@ async function previewFile(path) {
     elements.filePreview.textContent = lines
       .map((line, index) => `${data.line_start + index}  ${line}`)
       .join("\n");
-    elements.previewMeta.textContent = `${formatBytes(data.size_bytes)}${data.extension || ""}`;
+    elements.previewMeta.textContent = "";
   } catch (error) {
     elements.filePreview.textContent = error.message;
     elements.previewMeta.textContent = "Unavailable";
@@ -453,7 +477,6 @@ function renderSearchResults(data) {
   elements.searchResults.replaceChildren();
   if (data.matches.length === 0) {
     const empty = document.createElement("li");
-    empty.className = "search-empty";
     empty.textContent = "No matches found.";
     elements.searchResults.append(empty);
     return;
@@ -469,7 +492,6 @@ function renderSearchResults(data) {
     button.append(location);
     if (match.snippet) {
       const snippet = document.createElement("span");
-      snippet.className = "search-result-snippet";
       snippet.textContent = match.snippet;
       button.append(snippet);
     }
@@ -479,7 +501,6 @@ function renderSearchResults(data) {
   }
   if (data.truncated) {
     const note = document.createElement("li");
-    note.className = "search-empty";
     note.textContent = `Showing the first ${data.matches.length} matches; results were truncated.`;
     elements.searchResults.append(note);
   }
@@ -492,7 +513,6 @@ async function searchProject(event) {
   if (!query || !state.project?.available) return;
   elements.searchResults.replaceChildren();
   const searching = document.createElement("li");
-  searching.className = "search-empty";
   searching.textContent = `Searching project for "${query}"…`;
   elements.searchResults.append(searching);
   const extensions = elements.searchExtensions.value
@@ -530,57 +550,56 @@ function updateToolActivity(activity) {
   let entry = state.toolActivities.get(activity.id);
   if (!entry) {
     entry = document.createElement("div");
-    entry.className = "tool-activity";
-    const label = document.createElement("span");
-    label.className = "tool-activity-label";
-    label.textContent = toolActivityLabel(activity);
+    entry.className = "tool-row";
+    const kind = document.createElement("span");
+    kind.className = "tool-kind";
+    kind.textContent = activity.name;
+    const path = document.createElement("span");
+    path.className = "tool-path";
+    path.textContent = "";
     const status = document.createElement("span");
-    status.className = "tool-activity-status";
-    entry.append(label, status);
+    status.className = "tool-status";
+    entry.append(kind, path, status);
     state.toolActivities.set(activity.id, entry);
-    elements.conversation.append(entry);
+    elements.transcript.append(entry);
   }
-  const status = entry.querySelector(".tool-activity-status");
-  if (activity.status === "running") {
-    entry.classList.add("tool-running");
-    status.textContent = "Running";
+  const pathEl = entry.querySelector(".tool-path");
+  const statusEl = entry.querySelector(".tool-status");
+  const args = activity.arguments || {};
+  if (activity.name === "read_file" || activity.name === "edit_file" || activity.name === "create_file" || activity.name === "apply_patch" || activity.name === "delete_file" || activity.name === "get_file_info") {
+    pathEl.textContent = args.path || "";
+  } else if (activity.name === "list_directory") {
+    pathEl.textContent = args.path || "project root";
+  } else if (activity.name === "search_files") {
+    pathEl.textContent = `${args.query || ""} (${args.search_in || "both"})`;
   } else {
-    entry.classList.remove("tool-running");
-    entry.classList.toggle("tool-failed", activity.status === "error");
+    pathEl.textContent = "";
+  }
+  if (activity.status === "running") {
+    entry.className = "tool-row running";
+    statusEl.textContent = "Running";
+  } else {
+    entry.classList.remove("running");
+    entry.classList.toggle("complete", activity.status === "complete");
+    entry.classList.toggle("error", activity.status === "error");
     if (activity.status === "error") {
-      status.textContent = `Error: ${activity.result?.error || "Tool failed"}`;
+      statusEl.textContent = `Error: ${activity.result?.error || "Tool failed"}`;
     } else {
-      const result = activity.result?.result;
-      const count = Array.isArray(result?.entries)
-        ? `${result.entries.length} entries`
-        : Array.isArray(result?.matches)
-          ? `${result.matches.length} matches`
-          : null;
-      status.textContent = count ? `Complete · ${count}` : "Complete";
+      statusEl.textContent = "Complete";
     }
   }
-  elements.conversation.scrollTop = elements.conversation.scrollHeight;
-}
-
-function updatePendingChangeIndicator() {
-  const pending = state.proposalSummaries.filter(
-    (proposal) => proposal.status === "proposed" || proposal.status === "approved",
-  ).length;
-  elements.pendingChanges.hidden = pending === 0;
-  elements.pendingChanges.textContent = pending
-    ? `${pending} change proposal${pending === 1 ? "" : "s"} pending review`
-    : "";
+  elements.transcript.scrollTop = elements.transcript.scrollHeight;
 }
 
 function renderChangeProposal(proposalData) {
   const { proposal, operations } = proposalData;
-  const item = document.createElement("li");
+  const item = document.createElement("section");
   item.className = "change-proposal-card";
 
   const heading = document.createElement("div");
   heading.className = "change-proposal-heading";
   const title = document.createElement("h3");
-  title.textContent = proposal.title;
+  title.textContent = proposal.title || "Proposed changes";
   const status = document.createElement("span");
   status.className = `change-status change-status-${proposal.status}`;
   status.textContent = proposal.status;
@@ -599,13 +618,13 @@ function renderChangeProposal(proposalData) {
     operationHeading.append(path, kind);
     section.append(operationHeading);
 
-    const details = document.createElement("p");
+    const details = document.createElement("div");
     details.className = "change-line-count";
     details.textContent = `+${operation.added_lines} / −${operation.removed_lines} lines · ${operation.status}`;
     section.append(details);
 
     if (operation.validation_error) {
-      const validation = document.createElement("p");
+      const validation = document.createElement("div");
       validation.className = "change-validation-error";
       validation.textContent = `Validation failed: ${operation.validation_error}`;
       section.append(validation);
@@ -619,9 +638,7 @@ function renderChangeProposal(proposalData) {
     if (operation.original_content !== null && operation.original_content !== undefined) {
       const originalDetails = document.createElement("details");
       const summary = document.createElement("summary");
-      summary.textContent = operation.operation === "delete_file"
-        ? "File contents to be deleted"
-        : "Original contents";
+      summary.textContent = operation.operation === "delete_file" ? "File contents to be deleted" : "Original contents";
       const original = document.createElement("pre");
       original.className = "change-content-preview";
       original.textContent = operation.original_content;
@@ -638,14 +655,14 @@ function renderChangeProposal(proposalData) {
       proposedDetails.append(summary, proposed);
       section.append(proposedDetails);
     } else if (operation.operation === "delete_file" && !operation.validation_error) {
-      const deletionSummary = document.createElement("p");
+      const deletionSummary = document.createElement("div");
       deletionSummary.className = "change-delete-summary";
       deletionSummary.textContent = "This operation permanently removes this file unless it is undone.";
       section.append(deletionSummary);
     }
 
     if (operation.error) {
-      const error = document.createElement("p");
+      const error = document.createElement("div");
       error.className = "change-validation-error";
       error.textContent = operation.error;
       section.append(error);
@@ -654,51 +671,31 @@ function renderChangeProposal(proposalData) {
     const actions = document.createElement("div");
     actions.className = "change-operation-actions";
     const actionKey = `${proposal.id}:${operation.id}`;
-    const actionPending = state.pendingChangeActions.has(actionKey)
-      || state.pendingChangeActions.has(`${proposal.id}:all`);
+    const actionPending = state.pendingChangeActions.has(actionKey) || state.pendingChangeActions.has(`${proposal.id}:all`);
     if (operation.status === "proposed" || operation.status === "approved") {
       if (!operation.validation_error) {
         const approve = document.createElement("button");
-        approve.className = "button button-primary";
+        approve.className = "button primary compact";
         approve.type = "button";
-        approve.textContent = operation.status === "approved"
-          ? "Resume approved apply"
-          : operation.operation === "delete_file"
-            ? "Approve deletion"
-            : "Approve and apply";
+        approve.textContent = operation.status === "approved" ? "Resume approved apply" : operation.operation === "delete_file" ? "Approve deletion" : "Approve";
         approve.disabled = actionPending;
-        approve.addEventListener("click", () => runChangeAction(
-          proposal.id,
-          operation.id,
-          "approve",
-          proposalData,
-        ));
+        approve.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "approve", proposalData));
         actions.append(approve);
       }
       const reject = document.createElement("button");
-      reject.className = "button button-secondary";
+      reject.className = "button secondary compact";
       reject.type = "button";
       reject.textContent = "Reject";
       reject.disabled = actionPending;
-      reject.addEventListener("click", () => runChangeAction(
-        proposal.id,
-        operation.id,
-        "reject",
-        proposalData,
-      ));
+      reject.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "reject", proposalData));
       actions.append(reject);
     } else if (operation.status === "applied") {
       const undo = document.createElement("button");
-      undo.className = "button button-secondary";
+      undo.className = "button secondary compact";
       undo.type = "button";
       undo.textContent = "Undo";
       undo.disabled = actionPending;
-      undo.addEventListener("click", () => runChangeAction(
-        proposal.id,
-        operation.id,
-        "undo",
-        proposalData,
-      ));
+      undo.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "undo", proposalData));
       actions.append(undo);
     }
     if (actionPending) {
@@ -715,7 +712,7 @@ function renderChangeProposal(proposalData) {
     && operations.every((operation) => operation.status === "proposed" && !operation.validation_error);
   if (canApproveAll) {
     const approveAll = document.createElement("button");
-    approveAll.className = "button button-primary change-approve-all";
+    approveAll.className = "button primary compact";
     approveAll.type = "button";
     const actionPending = state.pendingChangeActions.has(`${proposal.id}:all`);
     approveAll.disabled = actionPending;
@@ -728,24 +725,25 @@ function renderChangeProposal(proposalData) {
 
 function renderChangeReview() {
   elements.changeProposalList.replaceChildren();
+  let anyPending = false;
   for (const proposal of state.changeProposals.values()) {
     elements.changeProposalList.append(renderChangeProposal(proposal));
+    for (const operation of proposal.operations) {
+      if (operation.status === "proposed" || operation.status === "approved") anyPending = true;
+    }
   }
   elements.changeReview.hidden = state.changeProposals.size === 0;
-  const pending = [...state.changeProposals.values()]
-    .flatMap(({ operations }) => operations)
-    .filter(({ status }) => status === "proposed" || status === "approved").length;
-  elements.changeReviewStatus.textContent = pending ? `${pending} operation${pending === 1 ? "" : "s"} awaiting review` : "";
+  elements.changeReviewStatus.textContent = anyPending ? "Awaiting your review" : "";
+  elements.transcript.scrollTop = elements.transcript.scrollHeight;
 }
 
 function renderChangeHistory() {
   elements.changeHistoryList.replaceChildren();
   if (!state.proposalSummaries.length) {
     const empty = document.createElement("li");
-    empty.className = "conversation-empty";
+    empty.className = "session-empty";
     empty.textContent = "No proposed changes.";
     elements.changeHistoryList.append(empty);
-    updatePendingChangeIndicator();
     return;
   }
   for (const proposal of state.proposalSummaries) {
@@ -754,6 +752,7 @@ function renderChangeHistory() {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = proposal.title;
+    button.title = proposal.title;
     button.addEventListener("click", async () => {
       try {
         const details = await jsonRequest(`/api/change-proposals/${proposal.id}`);
@@ -769,43 +768,21 @@ function renderChangeHistory() {
     item.append(button, status);
     elements.changeHistoryList.append(item);
   }
-  updatePendingChangeIndicator();
 }
 
 function proposalToolResults(proposalData) {
   return new Map(proposalData.operations.map((operation) => {
     let result;
     if (operation.validation_error) {
-      result = {
-        ok: false,
-        code: "invalid_proposal",
-        error: `${operation.validation_error} The operation was not applied.`,
-      };
+      result = { ok: false, code: "invalid_proposal", error: `${operation.validation_error} The operation was not applied.` };
     } else if (operation.status === "applied") {
-      result = {
-        ok: true,
-        status: "applied",
-        operation: operation.operation,
-        path: operation.path,
-      };
+      result = { ok: true, status: "applied", operation: operation.operation, path: operation.path };
     } else if (operation.status === "rejected") {
-      result = {
-        ok: false,
-        code: "rejected",
-        error: "The local user rejected this proposed change; no file was modified.",
-      };
+      result = { ok: false, code: "rejected", error: "The local user rejected this proposed change; no file was modified." };
     } else if (operation.status === "rolled_back") {
-      result = {
-        ok: false,
-        code: "rolled_back",
-        error: "The proposed change was rolled back.",
-      };
+      result = { ok: false, code: "rolled_back", error: "The proposed change was rolled back." };
     } else {
-      result = {
-        ok: false,
-        code: "change_failed",
-        error: operation.error || operation.validation_error || "The change was not applied.",
-      };
+      result = { ok: false, code: "change_failed", error: operation.error || operation.validation_error || "The change was not applied." };
     }
     return [operation.tool_call_id, result];
   }));
@@ -825,6 +802,7 @@ function settleProposalWaiter(proposalData) {
 function showProposalDetails(proposalData) {
   state.changeProposals.set(proposalData.proposal.id, proposalData);
   renderChangeReview();
+  renderChangeHistory();
   settleProposalWaiter(proposalData);
 }
 
@@ -864,13 +842,6 @@ async function runChangeAction(proposalId, operationId, action, proposalData) {
     await loadChangeHistory();
   } catch (error) {
     showError(`Could not ${action === "undo" ? "undo" : "apply"} the change: ${error.message}`);
-    try {
-      const current = await jsonRequest(`/api/change-proposals/${proposalId}`);
-      showProposalDetails(current);
-      await loadChangeHistory();
-    } catch (refreshError) {
-      showError(`Could not refresh change proposal status: ${refreshError.message}`);
-    }
   } finally {
     state.pendingChangeActions.delete(actionKey);
     renderChangeReview();
@@ -991,7 +962,6 @@ function renderModelOptions(preferredModel = "", persistSelection = false) {
   let selectedIdentifier = selected ? modelIdentifier(selected) : "";
   if (selected) {
     elements.modelSelect.value = selectedIdentifier;
-    renderModelDetails(selected);
   } else {
     renderModelDetails(null);
   }
@@ -1008,11 +978,6 @@ function renderModelOptions(preferredModel = "", persistSelection = false) {
     state.savedSelection.model = selectedIdentifier;
     writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
   }
-  elements.catalogueStatus.textContent = !selected && preferredModel
-    ? "The saved model is not currently listed for this provider."
-    : visibleModels.length
-    ? `${visibleModels.length} model${visibleModels.length === 1 ? "" : "s"} available.`
-    : (state.models.length ? "No models match this search." : "No models are available for this provider.");
   updateControls();
 }
 
@@ -1121,17 +1086,17 @@ function renderConversationList() {
   elements.conversationList.replaceChildren();
   if (state.conversations.length === 0) {
     const empty = document.createElement("li");
-    empty.className = "conversation-empty";
-    empty.textContent = "No saved conversations.";
+    empty.className = "session-empty";
+    empty.textContent = "No saved sessions.";
     elements.conversationList.append(empty);
     return;
   }
   for (const conversation of state.conversations) {
     const item = document.createElement("li");
-    item.className = `conversation-entry${conversation.id === state.conversationId ? " conversation-entry-active" : ""}`;
+    item.className = `session-entry${conversation.id === state.conversationId ? " active" : ""}`;
     const title = document.createElement("button");
-    title.className = "conversation-entry-title";
     title.type = "button";
+    title.className = "session-entry-title";
     title.textContent = conversation.title;
     title.title = conversation.title;
     title.addEventListener("click", () => {
@@ -1139,45 +1104,46 @@ function renderConversationList() {
     });
     item.append(title);
 
-    const project = document.createElement("span");
-    project.className = "conversation-entry-project";
-    project.textContent = conversation.project_name;
-    if (!conversation.project_available) project.classList.add("conversation-entry-unavailable");
-    item.append(project);
-
     const time = document.createElement("time");
-    time.className = "conversation-entry-time";
+    time.className = "session-entry-meta";
     time.dateTime = conversation.last_activity_at;
     time.textContent = relativeConversationTime(conversation.last_activity_at);
     item.append(time);
 
     if (conversation.status === "interrupted" || conversation.status === "running") {
       const status = document.createElement("span");
-      status.className = "conversation-entry-status conversation-entry-status-interrupted";
-      status.textContent = conversation.status === "running" ? "May have been interrupted" : "Interrupted";
+      status.className = "session-entry-meta";
+      status.textContent = conversation.status === "running" ? "may be interrupted" : "interrupted";
       item.append(status);
     }
 
     const actions = document.createElement("div");
-    actions.className = "conversation-entry-actions";
+    actions.className = "session-entry-actions";
+    actions.style.display = "none";
     const rename = document.createElement("button");
     rename.type = "button";
     rename.textContent = "Rename";
-    rename.addEventListener("click", () => {
-      const titleText = window.prompt("Rename conversation", conversation.title);
+    rename.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const titleText = window.prompt("Rename session", conversation.title);
       if (titleText === null || !titleText.trim()) return;
       updateConversation(conversation.id, { title: titleText.trim() }).catch((error) => showError(error.message));
     });
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Delete";
-    remove.addEventListener("click", () => {
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
       if (window.confirm(`Delete “${conversation.title}” and its saved messages?`)) {
         deleteConversation(conversation.id).catch((error) => showError(error.message));
       }
     });
     actions.append(rename, remove);
     item.append(actions);
+
+    item.addEventListener("mouseenter", () => { actions.style.display = "flex"; });
+    item.addEventListener("mouseleave", () => { actions.style.display = "none"; });
+
     elements.conversationList.append(item);
   }
 }
@@ -1218,7 +1184,7 @@ async function deleteConversation(conversationId) {
 
 async function createConversation() {
   if (!state.project?.available) {
-    showError("Select an available project before creating a conversation.");
+    showError("Select an available project before creating a session.");
     return;
   }
   if (!elements.providerSelect.value || !elements.modelSelect.value) {
@@ -1249,7 +1215,7 @@ function restoreConversationMessages(records) {
       .filter(({ message }) => message.role === "tool" && message.tool_call_id)
       .map((record) => [record.message.tool_call_id, record.message]),
   );
-  elements.conversation.replaceChildren(elements.emptyState);
+  elements.transcript.replaceChildren(elements.emptyState);
   elements.emptyState.hidden = true;
   for (const record of records) {
     const message = record.message;
@@ -1282,7 +1248,7 @@ function restoreConversationMessages(records) {
     }
     if (!record.complete) setConversationStatus("interrupted");
   }
-  elements.conversation.scrollTop = elements.conversation.scrollHeight;
+  elements.transcript.scrollTop = elements.transcript.scrollHeight;
 }
 
 async function openConversation(conversationId) {
@@ -1303,7 +1269,7 @@ async function openConversation(conversationId) {
     await loadTree();
   } else {
     elements.fileTree.replaceChildren();
-    elements.explorerStatus.textContent = "This conversation’s project directory is unavailable.";
+    elements.explorerStatus.textContent = "This session’s project directory is unavailable.";
   }
 
   const provider = data.conversation.provider_id;
@@ -1392,57 +1358,6 @@ async function loadHistory() {
     item.append(top, bottom);
     elements.historyList.append(item);
   }
-}
-
-async function checkBackend() {
-  try {
-    const response = await fetch("/api/health");
-    if (!response.ok) throw new Error("Backend health check failed.");
-    setStatus(elements.backendStatus, "Local backend connected", "connected");
-  } catch {
-    setStatus(elements.backendStatus, "Local backend unavailable", "error");
-    showError("The local application backend could not be reached. Reload the page after restarting it.");
-  }
-}
-
-function checkPuter() {
-  if (!window.puter?.auth) {
-    setStatus(elements.authStatus, "Puter SDK unavailable", "error");
-    elements.authButton.disabled = true;
-    showError("The Puter.js SDK did not load. Check your internet connection and reload.");
-    return;
-  }
-  const signedIn = window.puter.auth.isSignedIn();
-  setStatus(
-    elements.authStatus,
-    signedIn ? "Puter authenticated" : "Puter sign-in required",
-    signedIn ? "connected" : "neutral",
-  );
-  updateControls();
-}
-
-async function signIn() {
-  clearError();
-  try {
-    await window.puter.auth.signIn();
-    setStatus(elements.authStatus, "Puter authenticated", "connected");
-    await refreshCatalogue();
-  } catch (error) {
-    setStatus(elements.authStatus, "Puter sign-in failed", "error");
-    showError(errorMessageFor(error));
-  } finally {
-    updateControls();
-  }
-}
-
-async function recordRequest(entry) {
-  const response = await fetch("/api/requests", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(entry),
-  });
-  if (!response.ok) throw new Error("The local activity record could not be saved.");
-  await loadHistory();
 }
 
 function scheduleAssistantProgress(conversationId, id, message, provider, model) {
@@ -1539,6 +1454,7 @@ async function sendMessage(event) {
 
   renderMessage("user", content);
   elements.messageInput.value = "";
+  adjustTextareaHeight(elements.messageInput);
   const assistantContent = renderMessage("assistant", "");
   const startedAt = performance.now();
   const controller = new AbortController();
@@ -1567,9 +1483,9 @@ async function sendMessage(event) {
       onText: (chunk) => {
         responseText += chunk;
         assistantContent.textContent = responseText;
-        const copyButton = assistantContent.closest(".message")?.querySelector(".message-copy");
+        const copyButton = assistantContent.closest(".message")?.querySelector(".button");
         if (copyButton) copyButton.disabled = !responseText;
-        elements.conversation.scrollTop = elements.conversation.scrollHeight;
+        elements.transcript.scrollTop = elements.transcript.scrollHeight;
       },
       onAssistantProgress: ({ id, message }) => {
         scheduleAssistantProgress(conversationId, id, message, provider, model);
@@ -1591,6 +1507,7 @@ async function sendMessage(event) {
         const { inputTokens, outputTokens } = usage;
         if (Number.isFinite(inputTokens) && Number.isFinite(outputTokens)) {
           elements.tokenUsage.textContent = `${inputTokens} in / ${outputTokens} out`;
+          updateStatusStrip();
         }
       },
       onLimitReached: showError,
@@ -1598,7 +1515,6 @@ async function sendMessage(event) {
     responseText = result.responseText;
     state.messages = result.messages;
     agentExhausted = result.exhausted;
-    loggedPromptChars = JSON.stringify(result.messages).length;
     if (!responseText && !result.exhausted) {
       assistantContent.textContent = "The model returned no text.";
       responseText = assistantContent.textContent;
@@ -1652,25 +1568,97 @@ async function sendMessage(event) {
   }
 }
 
-elements.authButton.addEventListener("click", signIn);
+async function recordRequest(entry) {
+  const response = await fetch("/api/requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(entry),
+  });
+  if (!response.ok) throw new Error("The local activity record could not be saved.");
+  await loadHistory();
+}
+
+function adjustTextareaHeight(textarea) {
+  textarea.style.height = "auto";
+  const maxRows = Number(textarea.dataset.maxRows || 8);
+  const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 1.5;
+  const fontSize = parseFloat(getComputedStyle(textarea).fontSize) || 13.5;
+  const padding = parseFloat(getComputedStyle(textarea).paddingTop || 0) + parseFloat(getComputedStyle(textarea).paddingBottom || 0);
+  const lines = Math.min(Math.ceil((textarea.scrollHeight - padding) / (fontSize * lineHeight)), maxRows);
+  textarea.style.height = `${Math.max(fontSize * lineHeight * lines + padding, 34)}px`;
+}
+
+function handleComposerKeydown(event) {
+  if (event.target !== elements.messageInput) return;
+  if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    elements.chatForm.requestSubmit();
+  }
+}
+
+function handleGlobalKeydown(event) {
+  // Ignore shortcuts when typing in editable fields (except Enter handled above).
+  const editable = event.target.tagName === "TEXTAREA" || event.target.tagName === "INPUT" || event.target.isContentEditable;
+  if (event.key === "n" && !event.ctrlKey && !event.metaKey && !editable) {
+    createConversation().catch((error) => showError(error.message));
+  }
+  if (event.key === "/" && !editable) {
+    elements.messageInput.disabled || elements.messageInput.focus();
+    elements.messageInput.value = (elements.messageInput.value || "").trim() ? elements.messageInput.value : "/";
+    if (!elements.messageInput.value.includes("/")) elements.messageInput.value = "/";
+    elements.messageInput.focus();
+  }
+  if (event.key === "?" && !editable) {
+    const shortcuts = [
+      "N — New session",
+      "/ — Focus composer",
+      "? — Show shortcuts",
+      "Ctrl+B — Toggle sidebar",
+      "Enter — Submit message",
+      "Ctrl+Enter — Submit message",
+      "Esc — Stop generation",
+    ];
+    showError(shortcuts.join("  ·  "));
+  }
+  if (event.key === "b" && (event.ctrlKey || event.metaKey) && !editable) {
+    event.preventDefault();
+    toggleSidebar();
+  }
+  if (event.key === "Enter" && event.ctrlKey && !editable && event.target === elements.messageInput) {
+    event.preventDefault();
+    elements.chatForm.requestSubmit();
+  }
+  if (event.key === "Escape" || event.key === "Esc") {
+    if (state.controller) {
+      state.controller.abort();
+    }
+  }
+}
+
+elements.authButton.addEventListener("click", async () => {
+  const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
+  if (signedIn) return;
+  try {
+    await window.puter.auth.signIn();
+    await refreshCatalogue();
+  } catch (error) {
+    showError(errorMessageFor(error));
+  } finally {
+    updateControls();
+  }
+});
 elements.chatForm.addEventListener("submit", sendMessage);
 elements.stopButton.addEventListener("click", () => state.controller?.abort());
 elements.newConversation.addEventListener("click", () => {
   createConversation().catch((error) => showError(error.message));
 });
-elements.toggleConversations.addEventListener("click", () => {
-  const expanded = elements.toggleConversations.getAttribute("aria-expanded") === "true";
-  elements.toggleConversations.setAttribute("aria-expanded", String(!expanded));
-  elements.toggleConversations.setAttribute(
-    "aria-label",
-    expanded ? "Expand conversations" : "Collapse conversations",
-  );
-  elements.toggleConversations.textContent = expanded ? "+" : "−";
-  elements.conversationContent.classList.toggle("conversation-content-collapsed", expanded);
-});
 elements.projectForm.addEventListener("submit", (event) => {
   event.preventDefault();
   selectProject(elements.projectPathInput.value.trim());
+});
+elements.projectCancel.addEventListener("click", () => {
+  elements.projectForm.hidden = true;
+  elements.projectPathInput.value = "";
 });
 elements.browseProject.addEventListener("click", browseProject);
 elements.refreshTree.addEventListener("click", () => {
@@ -1694,7 +1682,7 @@ elements.providerSelect.addEventListener("change", () => {
   state.savedSelection.model = null;
   state.savedSelection.provider = elements.providerSelect.value;
   loadModels(elements.providerSelect.value)
-    .then(() => saveConversationModelSelection())
+    .then(() => {})
     .catch((error) => showError(error.message));
 });
 elements.modelSearch.addEventListener("input", () => renderModelOptions(elements.modelSelect.value));
@@ -1704,8 +1692,13 @@ elements.modelSelect.addEventListener("change", () => {
   state.savedSelection.provider = elements.providerSelect.value;
   state.savedSelection.model = elements.modelSelect.value;
   writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
-  saveConversationModelSelection().catch((error) => showError(error.message));
+  updateControls();
 });
+elements.messageInput.addEventListener("input", () => {
+  adjustTextareaHeight(elements.messageInput);
+});
+elements.messageInput.addEventListener("keydown", handleComposerKeydown);
+elements.sidebarToggle.addEventListener("click", toggleSidebar);
 
 async function saveConversationModelSelection() {
   if (!state.conversationId || !elements.providerSelect.value || !elements.modelSelect.value) return;
@@ -1736,6 +1729,47 @@ async function initialize() {
   }
 }
 
+async function checkBackend() {
+  try {
+    const response = await fetch("/api/health");
+    if (!response.ok) throw new Error("Backend health check failed.");
+    if (elements.statusDotBackend) elements.statusDotBackend.className = "status-dot connected";
+    if (elements.statusBackend) elements.statusBackend.textContent = "Backend";
+  } catch {
+    if (elements.statusDotBackend) elements.statusDotBackend.className = "status-dot error";
+    if (elements.statusBackend) elements.statusBackend.textContent = "Backend";
+    showError("The local application backend could not be reached. Reload the page after restarting it.");
+  }
+}
+
+function checkPuter() {
+  if (!window.puter?.auth) {
+    if (elements.statusDotAuth) elements.statusDotAuth.className = "status-dot error";
+    if (elements.statusAuth) elements.statusAuth.textContent = "Puter";
+    elements.authButton.disabled = true;
+    showError("The Puter.js SDK did not load. Check your internet connection and reload.");
+    return;
+  }
+  const signedIn = window.puter.auth.isSignedIn();
+  if (elements.statusDotAuth) elements.statusDotAuth.className = `status-dot${signedIn ? " connected" : ""}`;
+  if (elements.statusAuth) elements.statusAuth.textContent = signedIn ? "Puter" : "Puter";
+  updateControls();
+}
+
+async function signIn() {
+  clearError();
+  try {
+    await window.puter.auth.signIn();
+    if (elements.statusDotAuth) elements.statusDotAuth.className = "status-dot connected";
+    await refreshCatalogue();
+  } catch (error) {
+    if (elements.statusDotAuth) elements.statusDotAuth.className = "status-dot error";
+    showError(errorMessageFor(error));
+  } finally {
+    updateControls();
+  }
+}
+
 window.addEventListener("load", () => {
   checkPuter();
   if (!state.catalogue && window.puter?.ai) {
@@ -1746,7 +1780,9 @@ window.addEventListener("load", () => {
   }
 });
 
+window.addEventListener("keydown", handleGlobalKeydown);
+
 initialize().catch((error) => {
   showError(error.message);
-  setStatus(elements.backendStatus, "Local backend unavailable", "error");
+  if (elements.statusDotBackend) elements.statusDotBackend.className = "status-dot error";
 });

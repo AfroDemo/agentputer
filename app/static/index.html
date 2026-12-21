@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-color-scheme="light">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,232 +10,189 @@
     <script type="module" src="/static/app.js"></script>
   </head>
   <body>
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="Puter AI Coding Lab home">
+    <header class="shell-header">
+      <button class="icon-button" id="sidebar-toggle" type="button" aria-expanded="true" aria-controls="shell-sidebar" title="Toggle sidebar (Ctrl+B)">
+        <span class="icon">☰</span>
+        <span class="label visually-hidden">Toggle sidebar</span>
+      </button>
+      <div class="shell-brand">
         <span class="brand-mark" aria-hidden="true">&gt;_</span>
-        <span>Puter AI <strong>Coding Lab</strong></span>
-      </a>
-      <div class="topbar-status">
-        <span id="backend-status" class="status-pill status-pending">Backend</span>
-        <span id="auth-status" class="status-pill status-neutral">Puter</span>
-        <span id="project-indicator" class="status-pill status-neutral">No project</span>
-        <button id="auth-button" class="button button-secondary" type="button" disabled>
-          Sign in
-        </button>
+        <span class="brand-name">Puter AI <span class="brand-accent">Coding Lab</span></span>
       </div>
+      <div class="shell-spacer"></div>
+      <div class="session-context">
+        <span id="session-title" class="session-title">No session</span>
+      </div>
+      <button id="auth-button" class="button secondary compact" type="button" title="Sign in with Puter">Sign in</button>
     </header>
 
-    <main class="layout">
-      <aside class="project-panel" aria-label="Project tools">
-        <section class="project-section" aria-labelledby="project-title">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">Local source</p>
-              <h2 id="project-title">Project</h2>
-            </div>
+    <aside class="shell-sidebar" id="shell-sidebar">
+      <nav class="sidebar-section" id="sidebar-project-section">
+        <h3 class="sidebar-heading">Project</h3>
+        <div id="project-picker" class="project-picker">
+          <div class="project-row">
+            <span class="project-label" id="project-name">No project</span>
+            <button class="button ghost compact" id="change-project" type="button" title="Change project">Open</button>
           </div>
-          <p id="project-name" class="project-name">No project selected</p>
-          <p id="project-path" class="project-path">Choose a local directory to enable project tools.</p>
-          <form id="project-form" class="project-form">
-            <label for="project-path-input">Directory path</label>
-            <div class="project-path-row">
-              <input
-                id="project-path-input"
-                name="path"
-                type="text"
-                maxlength="4096"
-                placeholder="/path/to/project"
-                autocomplete="off"
-                required
-              >
-              <button id="browse-project" class="button button-secondary" type="button">Browse…</button>
-            </div>
-            <button id="project-submit" class="button button-primary" type="submit">Open project</button>
-          </form>
           <p id="project-message" class="project-message" role="status"></p>
-        </section>
-
-        <section class="conversations-section" aria-labelledby="saved-conversations-title">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">Local history</p>
-              <h2 id="saved-conversations-title">Conversations</h2>
-            </div>
-            <button id="toggle-conversations" class="icon-button" type="button" aria-expanded="true" aria-controls="conversation-content" aria-label="Collapse conversations">
-              −
-            </button>
-          </div>
-          <div id="conversation-content">
-            <button id="new-conversation" class="button button-secondary new-conversation" type="button" disabled>
-              + New conversation
-            </button>
-            <ol id="conversation-list" class="conversation-list" aria-live="polite">
-              <li class="conversation-empty">No saved conversations.</li>
-            </ol>
-          </div>
-        </section>
-
-        <section class="change-history-section" aria-labelledby="change-history-title">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">Project audit</p>
-              <h2 id="change-history-title">Change history</h2>
-            </div>
-            <button id="refresh-change-history" class="icon-button" type="button" aria-label="Refresh change history">
-              R
-            </button>
-          </div>
-          <ol id="change-history-list" class="change-history-list" aria-live="polite">
-            <li class="conversation-empty">No proposed changes.</li>
-          </ol>
-        </section>
-
-        <section class="explorer-section" aria-labelledby="explorer-title">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">Project files</p>
-              <h2 id="explorer-title">Explorer</h2>
-            </div>
-            <button id="refresh-tree" class="icon-button" type="button" aria-label="Refresh project files" disabled>
-              R
-            </button>
-          </div>
-          <p id="explorer-status" class="history-caption">Select a project to browse its files.</p>
-          <nav id="file-tree" class="file-tree" aria-label="Project files"></nav>
-        </section>
-
-        <section class="search-section" aria-labelledby="search-title">
-          <h2 id="search-title">Search project</h2>
-          <form id="search-form" class="search-form">
-            <label class="visually-hidden" for="search-query">Search text or filename</label>
-            <input id="search-query" type="search" maxlength="500" placeholder="Text or filename" required disabled>
-            <div class="search-options">
-              <label for="search-scope" class="visually-hidden">Search in</label>
-              <select id="search-scope" aria-label="Search in" disabled>
-                <option value="both">Files and content</option>
-                <option value="content">Content only</option>
-                <option value="filename">Filenames only</option>
-              </select>
-              <label class="case-option">
-                <input id="search-case" type="checkbox" checked disabled>
-                Match case
-              </label>
-            </div>
-            <label class="visually-hidden" for="search-extensions">File extensions filter</label>
-            <input id="search-extensions" type="text" maxlength="300" placeholder="Extensions: .py, .js" disabled>
-            <button id="search-submit" class="button button-secondary" type="submit" disabled>Search</button>
+        </div>
+        <div class="project-form-wrap">
+          <form id="project-form" class="project-form" hidden>
+            <label for="project-path-input" class="visually-hidden">Directory path</label>
+            <input
+              id="project-path-input"
+              name="path"
+              type="text"
+              maxlength="4096"
+              placeholder="/path/to/project"
+              autocomplete="off"
+              required
+            >
+            <button id="project-submit" class="button primary compact" type="submit">Open project</button>
+            <button id="project-cancel" class="button ghost compact" type="button">Cancel</button>
           </form>
-          <ol id="search-results" class="search-results" aria-live="polite"></ol>
-        </section>
+        </div>
+        <button id="browse-project" class="button secondary compact" type="button" title="Browse…">Browse…</button>
+      </nav>
 
-        <section class="preview-section" aria-labelledby="preview-title">
-          <div class="preview-heading">
-            <div>
-              <p class="eyebrow">File preview</p>
-              <h2 id="preview-title">No file selected</h2>
-            </div>
-            <span id="preview-meta" class="preview-meta"></span>
-          </div>
-          <pre id="file-preview-content" class="file-preview-content">Choose a text file to preview it.</pre>
-        </section>
-      </aside>
+      <nav class="sidebar-section">
+        <h3 class="sidebar-heading">Sessions</h3>
+        <button id="new-conversation" class="button primary compact" type="button" title="New conversation (N)">+ New conversation</button>
+        <ol id="conversation-list" class="session-list" aria-live="polite">
+          <li class="session-empty">No saved sessions.</li>
+        </ol>
+      </nav>
 
-      <section class="workspace" aria-labelledby="conversation-title">
-        <div class="workspace-heading">
-          <div>
-            <p class="eyebrow">Experiment workspace</p>
-            <h1 id="conversation-heading">Conversation</h1>
+      <nav class="sidebar-section compact-section">
+        <h3 class="sidebar-heading">Change history</h3>
+        <ol id="change-history-list" class="change-history-list"></ol>
+        <button id="refresh-change-history" class="icon-button" type="button" aria-label="Refresh change history">R</button>
+      </nav>
+
+      <nav class="sidebar-section compact-section">
+        <h3 class="sidebar-heading">Project files</h3>
+        <p id="explorer-status" class="sidebar-caption">Select a project to browse its files.</p>
+        <nav id="file-tree" class="file-tree" aria-label="Project files"></nav>
+        <button id="refresh-tree" class="icon-button" type="button" aria-label="Refresh project files" disabled>R</button>
+      </nav>
+
+      <nav class="sidebar-section compact-section">
+        <h3 class="sidebar-heading">Search project</h3>
+        <form id="search-form" class="search-form">
+          <input id="search-query" type="search" maxlength="500" placeholder="Text or filename" required disabled>
+          <div class="search-options">
+            <select id="search-scope" aria-label="Search in" disabled>
+              <option value="both">Files and content</option>
+              <option value="content">Content only</option>
+              <option value="filename">Filenames only</option>
+            </select>
+            <label class="case-option">
+              <input id="search-case" type="checkbox" checked disabled>
+              Match case
+            </label>
           </div>
-          <span id="pending-changes" class="pending-changes" hidden></span>
-          <div class="catalogue-controls" aria-label="Puter model catalogue">
-            <label class="model-picker">
-              <span>Provider</span>
-              <select id="provider-select" aria-label="Filter models by provider" disabled></select>
-            </label>
-            <label class="model-picker">
-              <span>Model</span>
-              <select id="model-select" aria-label="Select AI model" disabled></select>
-            </label>
-            <button id="refresh-catalogue" class="icon-button" type="button" aria-label="Refresh model catalogue" disabled>
-              R
-            </button>
+          <input id="search-extensions" type="text" maxlength="300" placeholder="Extensions: .py, .js" disabled>
+          <button id="search-submit" class="button secondary compact" type="submit" disabled>Search</button>
+        </form>
+        <ol id="search-results" class="search-results"></ol>
+      </nav>
+
+      <nav class="sidebar-section compact-section">
+        <h3 class="sidebar-heading">File preview</h3>
+        <div id="preview-title" class="preview-title">No file selected</div>
+        <pre id="file-preview-content" class="file-preview-content">Choose a text file to preview it.</pre>
+      </nav>
+    </aside>
+
+    <div class="shell-body">
+      <main class="workspace" id="workspace" aria-labelledby="conversation-title">
+        <div class="workspace-header">
+          <h1 id="conversation-heading" class="session-title">Conversation</h1>
+          <div class="inline-model-picker" aria-label="Model selection">
+            <label class="model-picker-label">Provider</label>
+            <select id="provider-select" aria-label="Provider" disabled></select>
+            <label class="model-picker-label">Model</label>
+            <select id="model-select" aria-label="Model" disabled></select>
+            <button id="refresh-catalogue" class="icon-button" type="button" aria-label="Refresh model catalogue" disabled>R</button>
           </div>
         </div>
 
-        <section class="model-catalogue" aria-label="Model information">
-          <label class="model-search">
-            <span class="visually-hidden">Search models</span>
-            <input id="model-search" type="search" maxlength="200" placeholder="Search models" disabled>
-          </label>
-          <p id="catalogue-status" class="catalogue-status" role="status">Waiting for Puter.js…</p>
-          <dl id="model-details" class="model-details"></dl>
-        </section>
-
         <div id="error-banner" class="error-banner" role="alert" hidden></div>
         <p id="conversation-status" class="conversation-status" role="status" hidden></p>
-        <section id="change-review" class="change-review" aria-label="Proposed file changes" hidden>
-          <div class="change-review-heading">
-            <h2>Review proposed changes</h2>
-            <span id="change-review-status" role="status"></span>
+
+        <section id="change-review" class="change-review-inline" aria-label="Proposed file changes" hidden>
+          <div class="change-review-header">
+            <h3>Review proposed changes</h3>
+            <span id="change-review-status" class="change-review-status"></span>
           </div>
           <ol id="change-proposal-list" class="change-proposal-list"></ol>
         </section>
-        <div id="conversation" class="conversation" aria-live="polite">
-          <div class="empty-state" id="empty-state">
+
+        <div id="transcript" class="transcript" aria-live="polite">
+          <div class="empty-transcript" id="empty-transcript">
             <div class="empty-icon" aria-hidden="true">&gt;_</div>
-            <h2>Inspect a codebase with AI</h2>
-            <p>Select a project, sign in with Puter, then send a message. File edits always require your approval.</p>
+            <h2>Start a session</h2>
+            <p>Open a project and send a message. File edits require your approval before anything is written to disk.</p>
           </div>
         </div>
 
         <form id="chat-form" class="composer">
-          <label class="visually-hidden" for="message-input">Your message</label>
-          <textarea
-            id="message-input"
-            name="message"
-            rows="3"
-            maxlength="20000"
-            placeholder="Ask a coding question…"
-            required
-            disabled
-          ></textarea>
-          <div class="composer-footer">
-            <span class="privacy-note">Conversation content is stored locally; sending a message shares it with Puter.</span>
-            <div class="composer-actions">
-              <button id="stop-button" class="button button-secondary" type="button" disabled>Stop</button>
-              <button id="send-button" class="button button-primary" type="submit">
-                <span>Send</span><span aria-hidden="true">&gt;</span>
-              </button>
-            </div>
+          <div class="composer-input-wrap">
+            <textarea
+              id="message-input"
+              name="message"
+              rows="1"
+              placeholder="Ask a coding question…"
+              required
+              disabled
+              data-min-rows="1"
+              data-max-rows="8"
+            ></textarea>
+          </div>
+          <div class="composer-actions">
+            <button id="stop-button" class="button secondary compact" type="button" disabled title="Stop">Stop</button>
+            <button id="send-button" class="button primary compact" type="submit" disabled>
+              <span>Send</span><span class="send-arrow" aria-hidden="true">›</span>
+            </button>
           </div>
         </form>
         <div class="request-status">
           <span id="request-duration">No requests yet</span>
           <span id="token-usage"></span>
         </div>
-      </section>
+      </main>
 
-      <aside class="history-panel" aria-labelledby="history-title">
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">Local activity</p>
-            <h2 id="history-title">Request history</h2>
-          </div>
-          <button id="refresh-history" class="icon-button" type="button" aria-label="Refresh history">
-            R
-          </button>
+      <aside class="history-panel" id="history-panel" aria-labelledby="history-title">
+        <div class="panel-header">
+          <h3 id="history-title">Request history</h3>
+          <button id="refresh-history" class="icon-button" type="button" aria-label="Refresh history">R</button>
         </div>
-        <p class="history-caption">Recent request metadata; conversation text is stored in local conversations.</p>
         <ol id="history-list" class="history-list">
           <li class="history-empty">No requests recorded yet.</li>
         </ol>
       </aside>
-    </main>
-
-    <div class="status-bar" id="status-bar">
-      <span id="status-model">No model</span>
-      <span class="status-chip"><span class="status-dot" id="status-dot"></span> <span id="status-project">No project</span></span>
-      <span id="status-tokens">—</span>
     </div>
+
+    <footer class="status-strip" id="status-strip">
+      <div class="status-item">
+        <span class="status-dot" id="status-dot-backend"></span>
+        <span id="status-backend">Backend</span>
+      </div>
+      <div class="status-item">
+        <span class="status-dot" id="status-dot-auth"></span>
+        <span id="status-auth">Puter</span>
+      </div>
+      <div class="status-item">
+        <span class="status-dot" id="status-dot-project"></span>
+        <span id="status-project">No project</span>
+      </div>
+      <div class="status-spacer"></div>
+      <div class="status-item" id="status-model-item">
+        <span id="status-model">No model</span>
+      </div>
+      <div class="status-item" id="status-tokens-item">
+        <span id="status-tokens">—</span>
+      </div>
+    </footer>
   </body>
 </html>
