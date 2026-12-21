@@ -43,6 +43,12 @@ const state = {
 
 let currentToolGroup = null;
 
+const TOOL_LABELS = {
+  read_file: "Read", list_directory: "List", search_files: "Search",
+  get_project_structure: "Explore", get_file_info: "Inspect",
+  create_file: "Create", edit_file: "Edit", apply_patch: "Edit", delete_file: "Delete",
+};
+
 const elements = {
   authButton: document.querySelector("#auth-button"),
   authStatus: document.querySelector("#status-auth"),
@@ -142,6 +148,12 @@ function updateControls() {
   const busy = state.controller !== null;
   const hasProject = Boolean(state.project?.available);
   const hasSelectedModel = Boolean(elements.modelSelect.value);
+  elements.messageInput.placeholder = !signedIn
+    ? "Sign in with Puter to start…"
+    : !hasProject
+      ? "Open a project folder first…"
+      : "Ask anything about your code…";
+  elements.authButton.classList.toggle("primary", !signedIn);
 
   elements.authButton.disabled = !window.puter?.auth || busy;
   elements.authButton.textContent = signedIn ? "Signed in" : "Sign in";
@@ -281,7 +293,7 @@ function resetConversation() {
   currentToolGroup = null;
   elements.transcript.replaceChildren(elements.emptyState);
   elements.emptyState.hidden = false;
-  elements.requestDuration.textContent = "No requests yet";
+  elements.requestDuration.textContent = "Ready";
   elements.tokenUsage.textContent = "";
   updateStatusStrip();
 }
@@ -297,9 +309,9 @@ function setConversationStatus(status) {
   if (status === "interrupted") {
     elements.conversationStatus.classList.add("conversation-status-interrupted");
     elements.conversationStatus.textContent =
-      "This session has an interrupted request. Previous messages and completed tool results are restored; you can continue.";
+      "The last request stopped before it finished. Your messages are saved. Send another message to continue.";
   } else {
-    elements.conversationStatus.textContent = "A request is in progress…";
+    elements.conversationStatus.textContent = "Working…";
   }
 }
 
@@ -311,7 +323,11 @@ function updateConversationHeading() {
 function relativeConversationTime(timestamp) {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString();
+  const s = (Date.now() - date.getTime()) / 1000;
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
 }
 
 function formatBytes(bytes) {
@@ -340,6 +356,7 @@ function setProject(project) {
       elements.explorerStatus.textContent = "This directory is no longer available. Select it again to continue.";
     }
   }
+  elements.projectForm.hidden = Boolean(project);
   updateControls();
 }
 
@@ -603,10 +620,9 @@ function updateToolGroupLabel() {
   const label = currentToolGroup.querySelector(".tool-group-label");
   if (complete >= total && total > 0) {
     if (dot) dot.className = "status-dot-static";
-    if (label) label.textContent = `${complete}/${total} tool calls · done`;
-    currentToolGroup.open = true;
+    if (label) label.textContent = `${complete} step${complete === 1 ? "" : "s"} done`;
   } else if (label) {
-    label.textContent = `${complete}/${total} tool calls`;
+    label.textContent = `Working… ${complete}/${total}`;
   }
 }
 
@@ -617,7 +633,7 @@ function updateToolActivity(activity) {
     entry.className = "tool-row";
     const kind = document.createElement("span");
     kind.className = "tool-kind";
-    kind.textContent = activity.name;
+    kind.textContent = TOOL_LABELS[activity.name] || activity.name;
     const path = document.createElement("span");
     path.className = "tool-path";
     path.textContent = "";
@@ -643,7 +659,7 @@ function updateToolActivity(activity) {
   }
   if (activity.status === "running") {
     entry.className = "tool-row running";
-    statusEl.textContent = "Running";
+    statusEl.textContent = "Running…";
   } else {
     const wasTerminal = entry.classList.contains("complete") || entry.classList.contains("error");
     entry.classList.remove("running");
@@ -652,7 +668,7 @@ function updateToolActivity(activity) {
     if (activity.status === "error") {
       statusEl.textContent = `Error: ${activity.result?.error || "Tool failed"}`;
     } else {
-      statusEl.textContent = "Complete";
+      statusEl.textContent = "Done";
     }
     if (!wasTerminal && (activity.status === "complete" || activity.status === "error")) {
       const group = currentToolGroup;
@@ -665,6 +681,20 @@ function updateToolActivity(activity) {
   scrollIfAtBottom();
 }
 
+function renderDiffInto(pre, text) {
+  pre.replaceChildren();
+  for (const line of text.split("\n")) {
+    const span = document.createElement("span");
+    span.className =
+      line.startsWith("+++") || line.startsWith("---") ? "diff-meta" :
+      line.startsWith("@@") ? "diff-hunk" :
+      line.startsWith("+") ? "diff-add" :
+      line.startsWith("-") ? "diff-del" : "";
+    span.textContent = line || " ";
+    pre.append(span);
+  }
+}
+
 function renderChangeProposal(proposalData) {
   const { proposal, operations } = proposalData;
   const item = document.createElement("section");
@@ -672,6 +702,7 @@ function renderChangeProposal(proposalData) {
 
   const group = document.createElement("details");
   group.className = "change-proposal-group";
+  if (operations.some((o) => o.status === "proposed" || o.status === "approved")) group.open = true;
   const summary = document.createElement("summary");
   summary.className = "change-proposal-summary";
   const title = document.createElement("span");
@@ -707,7 +738,7 @@ function renderChangeProposal(proposalData) {
     } else if (operation.diff) {
       const diff = document.createElement("pre");
       diff.className = "change-diff";
-      diff.textContent = operation.diff;
+      renderDiffInto(diff, operation.diff);
       section.append(diff);
     }
 
@@ -753,7 +784,7 @@ function renderChangeProposal(proposalData) {
         const approve = document.createElement("button");
         approve.className = "button primary compact";
         approve.type = "button";
-        approve.textContent = operation.status === "approved" ? "Resume approved apply" : operation.operation === "delete_file" ? "Approve deletion" : "Approve";
+        approve.textContent = operation.status === "approved" ? "Retry apply" : operation.operation === "delete_file" ? "Approve deletion" : "Approve";
         approve.disabled = actionPending;
         approve.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "approve", proposalData));
         actions.append(approve);
@@ -1187,13 +1218,6 @@ function renderConversationList() {
     time.dateTime = conversation.last_activity_at;
     time.textContent = relativeConversationTime(conversation.last_activity_at);
     item.append(time);
-
-    if (conversation.status === "interrupted" || conversation.status === "running") {
-      const status = document.createElement("span");
-      status.className = "session-entry-meta";
-      status.textContent = conversation.status === "running" ? "may be interrupted" : "interrupted";
-      item.append(status);
-    }
 
     const actions = document.createElement("div");
     actions.className = "session-entry-actions";
@@ -1740,6 +1764,10 @@ elements.projectForm.addEventListener("submit", (event) => {
   event.preventDefault();
   selectProject(elements.projectPathInput.value.trim());
 });
+document.querySelector("#change-project").addEventListener("click", () => {
+  elements.projectForm.hidden = false;
+  elements.projectPathInput.focus();
+});
 elements.projectCancel.addEventListener("click", () => {
   elements.projectForm.hidden = true;
   elements.projectPathInput.value = "";
@@ -1783,6 +1811,13 @@ elements.messageInput.addEventListener("input", () => {
 });
 elements.messageInput.addEventListener("keydown", handleComposerKeydown);
 elements.sidebarToggle.addEventListener("click", toggleSidebar);
+document.querySelectorAll(".suggestion").forEach((button) =>
+  button.addEventListener("click", () => {
+    elements.messageInput.value = button.dataset.prompt;
+    adjustTextareaHeight(elements.messageInput);
+    elements.messageInput.focus();
+  }),
+);
 
 async function saveConversationModelSelection() {
   if (!state.conversationId || !elements.providerSelect.value || !elements.modelSelect.value) return;
@@ -1797,6 +1832,8 @@ async function saveConversationModelSelection() {
   state.conversation = updated.conversation;
   await loadConversations();
 }
+
+if (window.matchMedia("(max-width: 900px)").matches) toggleSidebar();
 
 async function initialize() {
   await Promise.all([checkBackend(), loadProject()]);
