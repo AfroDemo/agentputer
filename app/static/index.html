@@ -38,15 +38,18 @@
           <p id="project-path" class="project-path">Choose a local directory to enable read-only project tools.</p>
           <form id="project-form" class="project-form">
             <label for="project-path-input">Project directory path</label>
-            <input
-              id="project-path-input"
-              name="path"
-              type="text"
-              maxlength="4096"
-              placeholder="/path/to/project"
-              autocomplete="off"
-              required
-            >
+            <div class="project-path-row">
+              <input
+                id="project-path-input"
+                name="path"
+                type="text"
+                maxlength="4096"
+                placeholder="/path/to/project"
+                autocomplete="off"
+                required
+              >
+              <button id="browse-project" class="button button-secondary" type="button">Browse…</button>
+            </div>
             <button id="project-submit" class="button button-primary" type="submit">Open project</button>
           </form>
           <p id="project-message" class="project-message" role="status"></p>

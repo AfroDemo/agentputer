@@ -177,6 +177,18 @@ textarea {
   gap: 8px;
 }
 
+.project-path-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.project-path-row .button {
+  min-height: 36px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
 .project-form > label {
   color: #607066;
   font-size: 11px;

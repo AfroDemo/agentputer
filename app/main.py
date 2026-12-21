@@ -1,5 +1,7 @@
 import logging
+import shutil
 import sqlite3
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -173,6 +175,53 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         project = save_selected_project(request.app.state.db_path, root)
         return {"project": {**project, "available": True}}
+
+    @application.post("/api/project/pick")
+    def pick_project_directory() -> dict[str, object]:
+        zenity = shutil.which("zenity")
+        if zenity is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Native folder chooser is unavailable. Install zenity or enter the path manually.",
+            )
+        try:
+            result = subprocess.run(
+                [
+                    zenity,
+                    "--file-selection",
+                    "--directory",
+                    "--title=Choose project directory",
+                    f"--filename={Path.home()}/",
+                ],
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+        except OSError as exc:
+            logger.warning("Could not start the native project folder chooser.")
+            raise HTTPException(
+                status_code=503,
+                detail="Could not open the native folder chooser. Enter the path manually.",
+            ) from exc
+        if result.returncode == 1:
+            return {"path": None, "cancelled": True}
+        if result.returncode != 0:
+            logger.warning("The native project folder chooser exited with an error.")
+            raise HTTPException(
+                status_code=503,
+                detail="The native folder chooser failed. Enter the path manually or try again.",
+            )
+        selected_path = result.stdout.strip()
+        if not selected_path:
+            raise HTTPException(
+                status_code=503,
+                detail="The native folder chooser returned no directory. Enter the path manually.",
+            )
+        try:
+            root = validate_project_root(selected_path)
+        except ProjectError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"path": str(root), "cancelled": False}
 
     @application.get("/api/project/tree")
     def project_directory(

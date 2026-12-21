@@ -40,7 +40,7 @@ Select **Sign in with Puter** in the dashboard. The official SDK opens Puter's b
 
 ## Select and inspect a project
 
-Enter the absolute path to a local project directory in the **Project** panel and choose **Open project**. Paths beginning with `~` are supported. The backend validates that the directory exists and is readable, then remembers the canonical path locally so it can restore the project at the next startup. Enter another path and open it to switch projects; switching clears the current in-memory conversation.
+Choose **Browse…** in the **Project** panel to open the native folder chooser, or enter an absolute path and choose **Open project**. On Linux, the native chooser uses `zenity`; if it is unavailable, the path field remains available. Paths beginning with `~` are supported. The backend validates that the directory exists and is readable, then remembers the canonical path locally so it can restore the project at the next startup. Enter another path and open it to switch projects; switching clears the current in-memory conversation.
 
 Use the expandable **Explorer** tree to browse directories and preview UTF-8 text files. **Search project** supports literal case-sensitive or case-insensitive matches in filenames, contents, or both, with optional comma-separated extensions such as `.py, .js`. Search results include relative paths and content line numbers.
 

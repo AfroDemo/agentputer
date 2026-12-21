@@ -33,6 +33,7 @@ const elements = {
   authButton: document.querySelector("#auth-button"),
   authStatus: document.querySelector("#auth-status"),
   backendStatus: document.querySelector("#backend-status"),
+  browseProject: document.querySelector("#browse-project"),
   chatForm: document.querySelector("#chat-form"),
   catalogueStatus: document.querySelector("#catalogue-status"),
   conversation: document.querySelector("#conversation"),
@@ -103,6 +104,7 @@ function updateControls() {
   elements.stopButton.disabled = !busy;
 
   elements.projectPathInput.disabled = busy;
+  elements.browseProject.disabled = busy;
   elements.projectSubmit.disabled = busy;
   elements.refreshTree.disabled = !hasProject || busy;
   for (const element of [
@@ -217,6 +219,25 @@ async function selectProject(path) {
     await loadTree();
   } catch (error) {
     elements.projectMessage.textContent = error.message;
+  }
+}
+
+async function browseProject() {
+  elements.projectMessage.textContent = "Choose a project directory in the system dialog…";
+  elements.browseProject.disabled = true;
+  try {
+    const data = await jsonRequest("/api/project/pick", { method: "POST" });
+    if (data.cancelled) {
+      elements.projectMessage.textContent = "Folder selection cancelled.";
+      return;
+    }
+    elements.projectPathInput.value = data.path;
+    await selectProject(data.path);
+  } catch (error) {
+    elements.projectMessage.textContent = error.message;
+  } finally {
+    elements.browseProject.disabled = false;
+    updateControls();
   }
 }
 
@@ -766,6 +787,7 @@ elements.projectForm.addEventListener("submit", (event) => {
   event.preventDefault();
   selectProject(elements.projectPathInput.value.trim());
 });
+elements.browseProject.addEventListener("click", browseProject);
 elements.refreshTree.addEventListener("click", () => {
   loadTree().catch((error) => {
     elements.explorerStatus.textContent = error.message;

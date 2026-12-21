@@ -1,4 +1,5 @@
 from uuid import uuid4
+from subprocess import CompletedProcess
 
 from fastapi.testclient import TestClient
 
@@ -62,6 +63,46 @@ def test_dynamic_model_identifier_is_accepted_in_history(tmp_path):
         )
 
     assert response.status_code == 201
+
+
+def test_native_folder_picker_returns_a_valid_directory(tmp_path, monkeypatch):
+    project = tmp_path / "chosen-project"
+    project.mkdir()
+    monkeypatch.setattr("app.main.shutil.which", lambda _: "/usr/bin/zenity")
+    monkeypatch.setattr(
+        "app.main.subprocess.run",
+        lambda *args, **kwargs: CompletedProcess(args[0], 0, stdout=f"{project}\n", stderr=""),
+    )
+
+    with make_client(tmp_path) as client:
+        response = client.post("/api/project/pick")
+
+    assert response.status_code == 200
+    assert response.json() == {"path": str(project), "cancelled": False}
+
+
+def test_native_folder_picker_cancellation_is_not_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.main.shutil.which", lambda _: "/usr/bin/zenity")
+    monkeypatch.setattr(
+        "app.main.subprocess.run",
+        lambda *args, **kwargs: CompletedProcess(args[0], 1, stdout="", stderr=""),
+    )
+
+    with make_client(tmp_path) as client:
+        response = client.post("/api/project/pick")
+
+    assert response.status_code == 200
+    assert response.json() == {"path": None, "cancelled": True}
+
+
+def test_native_folder_picker_unavailable_keeps_path_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.main.shutil.which", lambda _: None)
+
+    with make_client(tmp_path) as client:
+        response = client.post("/api/project/pick")
+
+    assert response.status_code == 503
+    assert "enter the path manually" in response.json()["detail"]
 
 
 def test_invalid_requests_are_rejected(tmp_path):
