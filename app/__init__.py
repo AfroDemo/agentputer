@@ -1,1 +1,1 @@
-"""Puter AI Coding Lab application package."""
+"""Kinu application package."""

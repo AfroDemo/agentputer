@@ -37,7 +37,7 @@ def test_dashboard_and_static_frontend_load(tmp_path):
         catalogue_module = client.get("/static/catalogue.mjs")
 
     assert dashboard.status_code == 200
-    assert "Puter AI Coding Lab" in dashboard.text
+    assert "Kinu" in dashboard.text
     assert "/static/app.js" in dashboard.text
     assert javascript.status_code == 200
     assert "runAgentTurn" in javascript.text

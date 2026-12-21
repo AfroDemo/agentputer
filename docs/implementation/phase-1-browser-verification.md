@@ -1,6 +1,6 @@
 # Phase 1 — Browser Verification & Regression Assessment
 
-**Project:** Puter AI Coding Lab  
+**Project:** Kinu
 **Date:** 2026-12-21  
 **Phase:** 1 (Core workspace, composer, approval interaction, keyboard)  
 **Status:** Verification complete (with honest limitations noted below)

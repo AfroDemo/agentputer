@@ -1,6 +1,12 @@
-# Puter AI Coding Lab
+# Kinu
 
-Puter AI Coding Lab is an experimental, local-first workspace for evaluating coding models through Puter.js. It provides controlled project inspection and proposed file changes that remain unapplied until explicitly approved in the local UI. It does not run commands.
+AI Development Workspace
+
+Kinu is an experimental, local-first workspace for evaluating coding models through Puter.js. It provides controlled project inspection and proposed file changes that remain unapplied until explicitly approved in the local UI. It does not run commands.
+
+## Product identity
+
+The product is **Kinu**. Puter.js remains a technology dependency, not the product name: it provides browser-side authentication and AI provider/model access (chat, tool calling, model discovery). Kinu is the local FastAPI backend plus the browser dashboard that confines Puter.js-driven AI tool activity to an explicitly selected local project behind an explicit user approval gate. Puter credentials are handled by the official SDK and are never stored by this application.
 
 ## Architecture
 

@@ -72,7 +72,7 @@ The helper issues authorization; it does not submit Docker API requests or start
 
 ## 4. Native confirmation requirements
 
-Use a clearly branded OS-level window from the interactive user's session. It must distinguish “Puter AI Coding Lab” from the project/app name, state that the browser review is not the final authorization, and show **Confirm once** and **Reject**. No default-positive action, approve-all, remember-this-choice, or persistent permission.
+Use a clearly branded OS-level window from the interactive user's session. It must distinguish “Kinu” from the project/app name, state that the browser review is not the final authorization, and show **Confirm once** and **Reject**. No default-positive action, approve-all, remember-this-choice, or persistent permission.
 
 ### File changes
 

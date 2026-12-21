@@ -278,6 +278,7 @@ function renderMessage(role, text) {
 function resetConversation() {
   state.messages = [];
   state.toolActivities.clear();
+  currentToolGroup = null;
   elements.transcript.replaceChildren(elements.emptyState);
   elements.emptyState.hidden = false;
   elements.requestDuration.textContent = "No requests yet";
@@ -1325,7 +1326,7 @@ function restoreConversationMessages(records) {
     }
     if (!record.complete) setConversationStatus("interrupted");
   }
-  scrollIfAtBottom();
+  elements.transcript.scrollTop = elements.transcript.scrollHeight;
 }
 
 async function openConversation(conversationId) {

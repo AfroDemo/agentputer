@@ -199,7 +199,7 @@ def create_app(
         yield
 
     application = FastAPI(
-        title="Puter AI Coding Lab",
+        title="Kinu",
         version="0.1.0",
         docs_url=None,
         redoc_url=None,

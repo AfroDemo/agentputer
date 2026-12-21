@@ -1,4 +1,4 @@
-# Puter AI Coding Lab — OpenCode UI/UX Audit
+# Kinu — OpenCode UI/UX Audit
 
 **Date:** 2026-12-21  
 **Project:** `/media/afrodemoz/Zengwe/products/AI/agents/puterjs`  
@@ -9,7 +9,7 @@
 
 ## 1. Executive summary
 
-Puter AI Coding Lab is a FastAPI backend + vanilla-JS browser frontend that lets a user inspect a local project through Puter.js-backed AI tool calls, with every file-editing operation held behind an explicit user approval gate. The architecture is sound and the backend API surface is complete and well-typed.
+Kinu is a FastAPI backend + vanilla-JS browser frontend that lets a user inspect a local project through Puter.js-backed AI tool calls, with every file-editing operation held behind an explicit user approval gate. The architecture is sound and the backend API surface is complete and well-typed.
 
 The current UI, however, does not read like a coding-agent workspace. It reads like a multi-panel administrative dashboard: a rigid three-column card layout, boxed "Experiment Workspace" wrapper, tall stacked sidebars (Project / Conversations / Change history / Explorer / Search / Preview / Request history), Provider/Model dropdowns and a large model-metadata card disconnected from the conversation, and heavy change-review cards. Information density is low, navigation requires clicking across several panels, and the composer is separated from status and model controls.
 
@@ -223,7 +223,7 @@ Retain the existing backend and API contracts exactly. Rebuild the frontend shel
 ## 12. Questions / limitations requiring investigation
 
 - Exact OpenCode keyboard shortcut set and diff component behavior could not be verified without live access; treat as reference patterns, not requirements.
-- Whether OpenCode supports image/attachment uploads is unverified; Puter AI Coding Lab has no upload backend route.
+- Whether OpenCode supports image/attachment uploads is unverified; Kinu has no upload backend route.
 - Whether the user wants to keep the three-column layout for desktop vs. move fully to drawer-based layout is a product decision to confirm before Phase 1 implementation.
 - Desired theme default (light vs. dark) and accent color policy to confirm.
 

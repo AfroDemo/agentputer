@@ -1,6 +1,6 @@
 # Phase 1 — Core Coding Workspace Redesign
 
-**Project:** Puter AI Coding Lab  
+**Project:** Kinu
 **Date:** 2026-12-21  
 **Phase:** 1 (Core workspace, composer, approval interaction, keyboard)
 
