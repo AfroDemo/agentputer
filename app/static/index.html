@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Puter AI Coding Lab</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script defer src="https://js.puter.com/v2/"></script>
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Puter AI Coding Lab home">
+        <span class="brand-mark" aria-hidden="true">&gt;_</span>
+        <span>Puter AI <strong>Coding Lab</strong></span>
+      </a>
+      <div class="topbar-status">
+        <span id="backend-status" class="status-pill status-pending">Checking local backend</span>
+        <span id="auth-status" class="status-pill status-neutral">Checking Puter</span>
+        <button id="auth-button" class="button button-secondary" type="button" disabled>
+          Sign in with Puter
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="workspace" aria-labelledby="conversation-title">
+        <div class="workspace-heading">
+          <div>
+            <p class="eyebrow">EXPERIMENT WORKSPACE</p>
+            <h1 id="conversation-title">Conversation</h1>
+          </div>
+          <label class="model-picker">
+            <span>Model</span>
+            <select id="model-select" aria-label="Select AI model" disabled></select>
+          </label>
+        </div>
+
+        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+        <div id="conversation" class="conversation" aria-live="polite">
+          <div class="empty-state" id="empty-state">
+            <div class="empty-icon" aria-hidden="true">AI</div>
+            <h2>Start a conversation</h2>
+            <p>Ask a coding question. AI requests go directly from this browser to Puter.js.</p>
+          </div>
+        </div>
+
+        <form id="chat-form" class="composer">
+          <label class="visually-hidden" for="message-input">Your message</label>
+          <textarea
+            id="message-input"
+            name="message"
+            rows="3"
+            maxlength="20000"
+            placeholder="Ask a coding question…"
+            required
+            disabled
+          ></textarea>
+          <div class="composer-footer">
+            <span class="privacy-note">Conversation text stays in this tab; history stores metadata only.</span>
+            <div class="composer-actions">
+              <button id="stop-button" class="button button-secondary" type="button" disabled>Stop</button>
+              <button id="send-button" class="button button-primary" type="submit" disabled>
+                <span>Send</span><span aria-hidden="true">&gt;</span>
+              </button>
+            </div>
+          </div>
+        </form>
+        <div class="request-status">
+          <span id="request-duration">No requests yet</span>
+          <span id="token-usage"></span>
+        </div>
+      </section>
+
+      <aside class="history-panel" aria-labelledby="history-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">LOCAL ACTIVITY</p>
+            <h2 id="history-title">Request history</h2>
+          </div>
+          <button id="refresh-history" class="icon-button" type="button" aria-label="Refresh history">
+            R
+          </button>
+        </div>
+        <p class="history-caption">Recent request metadata. Prompts and responses are not stored.</p>
+        <ol id="history-list" class="history-list">
+          <li class="history-empty">No requests recorded yet.</li>
+        </ol>
+      </aside>
+    </main>
+  </body>
+</html>
