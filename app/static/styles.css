@@ -602,6 +602,24 @@ h2 {
   background: #fbfcfb;
 }
 
+.message-copy {
+  display: block;
+  margin: 0 0 7px auto;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: #536258;
+  background: #fff;
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.message-copy:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .tool-activity {
   display: flex;
   max-width: min(760px, 95%);

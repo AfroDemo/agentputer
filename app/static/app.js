@@ -139,15 +139,38 @@ function renderMessage(role, text) {
   elements.emptyState.hidden = true;
   const message = document.createElement("article");
   message.className = `message message-${role}`;
+  let copyButton = null;
   if (role === "assistant") {
     const label = document.createElement("span");
     label.className = "message-label";
     label.textContent = "Assistant";
     message.append(label);
+    copyButton = document.createElement("button");
+    copyButton.className = "message-copy";
+    copyButton.type = "button";
+    copyButton.textContent = "Copy response";
+    copyButton.setAttribute("aria-label", "Copy assistant response");
+    copyButton.disabled = !text;
+    copyButton.addEventListener("click", async () => {
+      try {
+        if (!navigator.clipboard?.writeText) {
+          throw new Error("Clipboard access is unavailable in this browser.");
+        }
+        await navigator.clipboard.writeText(content.textContent);
+        copyButton.textContent = "Copied";
+        window.setTimeout(() => {
+          copyButton.textContent = "Copy response";
+        }, 1500);
+      } catch {
+        copyButton.textContent = "Copy failed";
+        copyButton.title = "Clipboard access failed. Select and copy the response manually.";
+      }
+    });
   }
   const content = document.createElement("span");
   content.className = "message-content";
   content.textContent = text;
+  if (copyButton) message.append(copyButton);
   message.append(content);
   elements.conversation.append(message);
   elements.conversation.scrollTop = elements.conversation.scrollHeight;
@@ -733,6 +756,8 @@ async function sendMessage(event) {
       onText: (chunk) => {
         responseText += chunk;
         assistantContent.textContent = responseText;
+        const copyButton = assistantContent.closest(".message")?.querySelector(".message-copy");
+        if (copyButton) copyButton.disabled = !responseText;
         elements.conversation.scrollTop = elements.conversation.scrollHeight;
       },
       onTool: updateToolActivity,

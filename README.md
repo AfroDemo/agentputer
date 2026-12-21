@@ -56,6 +56,8 @@ The browser provides these function definitions to Puter.js, and the local backe
 
 Tool requests are executed sequentially in a bounded streaming loop. Tool activity appears in the conversation. The backend offers no file-writing, terminal, or Git execution endpoint in this phase.
 
+Use **Copy response** on an assistant message to copy its response text to the clipboard.
+
 ## Filesystem security boundaries
 
 - Every filesystem tool uses only the currently selected project root and project-relative paths; absolute paths, `..` segments, and symbolic-link traversal are rejected. Directory listings omit symbolic links, including links that point back inside the project.
