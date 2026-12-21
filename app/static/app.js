@@ -148,6 +148,7 @@ function updateControls() {
   ]) {
     element.disabled = !hasProject || busy;
   }
+  updateStatusBar();
 }
 
 function projectApiError(response, data) {
