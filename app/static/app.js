@@ -91,6 +91,11 @@ const elements = {
   searchScope: document.querySelector("#search-scope"),
   sendButton: document.querySelector("#send-button"),
   stopButton: document.querySelector("#stop-button"),
+  statusBar: document.querySelector("#status-bar"),
+  statusDot: document.querySelector("#status-dot"),
+  statusModel: document.querySelector("#status-model"),
+  statusProject: document.querySelector("#status-project"),
+  statusTokens: document.querySelector("#status-tokens"),
   tokenUsage: document.querySelector("#token-usage"),
   toggleConversations: document.querySelector("#toggle-conversations"),
 };
@@ -273,6 +278,31 @@ function setProject(project) {
     }
   }
   updateControls();
+  updateStatusBar();
+}
+
+function updateStatusBar() {
+  const project = state.project;
+  const model = elements.modelSelect.value || state.conversation?.model_id;
+  const provider = elements.providerSelect.value || state.conversation?.provider_id;
+  const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
+  const busy = state.controller !== null;
+
+  if (elements.statusBar) elements.statusBar.hidden = !signedIn;
+  if (elements.statusModel) {
+    elements.statusModel.textContent = model ? `${provider ? `${provider} · ` : ""}${model}` : "No model";
+  }
+  if (elements.statusProject) {
+    elements.statusProject.textContent = project?.available ? project.name : "No project";
+  }
+  if (elements.statusDot) {
+    elements.statusDot.className = "status-dot";
+    if (busy || project?.available) elements.statusDot.classList.add("connected");
+    else elements.statusDot.classList.add("error");
+  }
+  if (elements.statusTokens) {
+    elements.statusTokens.textContent = elements.tokenUsage.textContent || "—";
+  }
 }
 
 async function loadProject() {
@@ -833,6 +863,13 @@ async function runChangeAction(proposalId, operationId, action, proposalData) {
     await loadChangeHistory();
   } catch (error) {
     showError(`Could not ${action === "undo" ? "undo" : "apply"} the change: ${error.message}`);
+    try {
+      const current = await jsonRequest(`/api/change-proposals/${proposalId}`);
+      showProposalDetails(current);
+      await loadChangeHistory();
+    } catch (refreshError) {
+      showError(`Could not refresh change proposal status: ${refreshError.message}`);
+    }
   } finally {
     state.pendingChangeActions.delete(actionKey);
     renderChangeReview();

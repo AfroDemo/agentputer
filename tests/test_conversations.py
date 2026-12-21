@@ -76,6 +76,34 @@ def test_conversation_messages_persist_in_order_and_auto_title(tmp_path):
     assert active.json()["conversation"]["id"] == conversation["id"]
 
 
+def test_opening_conversation_preserves_selected_project_context(tmp_path):
+    project = tmp_path / "sample"
+    project.mkdir()
+    (project / "notes.txt").write_text("project context remains selected", encoding="utf-8")
+    client, _ = make_client(tmp_path)
+
+    with client:
+        selected = select_project(client, project)
+        conversation = create_conversation(client)
+        opened = client.get(f"/api/conversations/{conversation['id']}")
+        active = client.get("/api/conversations/active")
+        current = client.get("/api/project").json()["project"]
+        tool_result = client.post(
+            "/api/tools/execute",
+            json={
+                "project_id": selected["id"],
+                "name": "read_file",
+                "arguments": {"path": "notes.txt"},
+            },
+        )
+
+    assert opened.json()["project"]["id"] == selected["id"]
+    assert active.json()["project"]["id"] == selected["id"]
+    assert current["id"] == selected["id"]
+    assert tool_result.status_code == 200
+    assert tool_result.json()["result"]["content"] == "project context remains selected"
+
+
 def test_tool_calls_and_results_are_restored_and_duplicate_writes_are_idempotent(tmp_path):
     project = tmp_path / "sample"
     project.mkdir()

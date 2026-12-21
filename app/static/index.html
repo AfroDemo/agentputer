@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-color-scheme="dark">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
+    <meta name="color-scheme" content="dark">
     <title>Puter AI Coding Lab</title>
     <link rel="stylesheet" href="/static/styles.css">
     <script defer src="https://js.puter.com/v2/"></script>
@@ -16,11 +16,11 @@
         <span>Puter AI <strong>Coding Lab</strong></span>
       </a>
       <div class="topbar-status">
-        <span id="backend-status" class="status-pill status-pending">Checking local backend</span>
-        <span id="auth-status" class="status-pill status-neutral">Checking Puter</span>
-        <span id="project-indicator" class="status-pill status-neutral">No project selected</span>
+        <span id="backend-status" class="status-pill status-pending">Backend</span>
+        <span id="auth-status" class="status-pill status-neutral">Puter</span>
+        <span id="project-indicator" class="status-pill status-neutral">No project</span>
         <button id="auth-button" class="button button-secondary" type="button" disabled>
-          Sign in with Puter
+          Sign in
         </button>
       </div>
     </header>
@@ -30,14 +30,14 @@
         <section class="project-section" aria-labelledby="project-title">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">LOCAL SOURCE</p>
+              <p class="eyebrow">Local source</p>
               <h2 id="project-title">Project</h2>
             </div>
           </div>
           <p id="project-name" class="project-name">No project selected</p>
           <p id="project-path" class="project-path">Choose a local directory to enable project tools.</p>
           <form id="project-form" class="project-form">
-            <label for="project-path-input">Project directory path</label>
+            <label for="project-path-input">Directory path</label>
             <div class="project-path-row">
               <input
                 id="project-path-input"
@@ -58,7 +58,7 @@
         <section class="conversations-section" aria-labelledby="saved-conversations-title">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">LOCAL HISTORY</p>
+              <p class="eyebrow">Local history</p>
               <h2 id="saved-conversations-title">Conversations</h2>
             </div>
             <button id="toggle-conversations" class="icon-button" type="button" aria-expanded="true" aria-controls="conversation-content" aria-label="Collapse conversations">
@@ -78,7 +78,7 @@
         <section class="change-history-section" aria-labelledby="change-history-title">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">PROJECT AUDIT</p>
+              <p class="eyebrow">Project audit</p>
               <h2 id="change-history-title">Change history</h2>
             </div>
             <button id="refresh-change-history" class="icon-button" type="button" aria-label="Refresh change history">
@@ -93,7 +93,7 @@
         <section class="explorer-section" aria-labelledby="explorer-title">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">PROJECT FILES</p>
+              <p class="eyebrow">Project files</p>
               <h2 id="explorer-title">Explorer</h2>
             </div>
             <button id="refresh-tree" class="icon-button" type="button" aria-label="Refresh project files" disabled>
@@ -131,7 +131,7 @@
         <section class="preview-section" aria-labelledby="preview-title">
           <div class="preview-heading">
             <div>
-              <p class="eyebrow">FILE PREVIEW</p>
+              <p class="eyebrow">File preview</p>
               <h2 id="preview-title">No file selected</h2>
             </div>
             <span id="preview-meta" class="preview-meta"></span>
@@ -143,7 +143,7 @@
       <section class="workspace" aria-labelledby="conversation-title">
         <div class="workspace-heading">
           <div>
-            <p class="eyebrow">EXPERIMENT WORKSPACE</p>
+            <p class="eyebrow">Experiment workspace</p>
             <h1 id="conversation-heading">Conversation</h1>
           </div>
           <span id="pending-changes" class="pending-changes" hidden></span>
@@ -182,9 +182,9 @@
         </section>
         <div id="conversation" class="conversation" aria-live="polite">
           <div class="empty-state" id="empty-state">
-            <div class="empty-icon" aria-hidden="true">AI</div>
+            <div class="empty-icon" aria-hidden="true">&gt;_</div>
             <h2>Inspect a codebase with AI</h2>
-            <p>Select a project and sign in with Puter to inspect source files and propose changes. File edits always require your approval.</p>
+            <p>Select a project, sign in with Puter, then send a message. File edits always require your approval.</p>
           </div>
         </div>
 
@@ -203,7 +203,7 @@
             <span class="privacy-note">Conversation content is stored locally; sending a message shares it with Puter.</span>
             <div class="composer-actions">
               <button id="stop-button" class="button button-secondary" type="button" disabled>Stop</button>
-              <button id="send-button" class="button button-primary" type="submit" disabled>
+              <button id="send-button" class="button button-primary" type="submit">
                 <span>Send</span><span aria-hidden="true">&gt;</span>
               </button>
             </div>
@@ -218,7 +218,7 @@
       <aside class="history-panel" aria-labelledby="history-title">
         <div class="panel-heading">
           <div>
-            <p class="eyebrow">LOCAL ACTIVITY</p>
+            <p class="eyebrow">Local activity</p>
             <h2 id="history-title">Request history</h2>
           </div>
           <button id="refresh-history" class="icon-button" type="button" aria-label="Refresh history">
@@ -231,5 +231,11 @@
         </ol>
       </aside>
     </main>
+
+    <div class="status-bar" id="status-bar">
+      <span id="status-model">No model</span>
+      <span class="status-chip"><span class="status-dot" id="status-dot"></span> <span id="status-project">No project</span></span>
+      <span id="status-tokens">—</span>
+    </div>
   </body>
 </html>

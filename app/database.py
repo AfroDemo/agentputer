@@ -214,12 +214,24 @@ def list_requests(path: Path, limit: int) -> list[dict[str, object]]:
 
 
 def save_selected_project(path: Path, project_root: Path) -> dict[str, str]:
-    project = {
-        "id": str(uuid4()),
-        "path": str(project_root),
-        "name": project_root.name or str(project_root),
-    }
+    project_path = str(project_root)
     with _connect(path) as connection:
+        existing = {
+            row["key"]: row["value"]
+            for row in connection.execute(
+                "SELECT key, value FROM app_settings "
+                "WHERE key IN ('selected_project_id', 'selected_project_path')"
+            ).fetchall()
+        }
+        project = {
+            "id": (
+                existing["selected_project_id"]
+                if existing.get("selected_project_path") == project_path
+                else str(uuid4())
+            ),
+            "path": project_path,
+            "name": project_root.name or project_path,
+        }
         connection.executemany(
             "INSERT INTO app_settings (key, value) VALUES (?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
