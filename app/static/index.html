@@ -55,6 +55,26 @@
           <p id="project-message" class="project-message" role="status"></p>
         </section>
 
+        <section class="conversations-section" aria-labelledby="saved-conversations-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">LOCAL HISTORY</p>
+              <h2 id="saved-conversations-title">Conversations</h2>
+            </div>
+            <button id="toggle-conversations" class="icon-button" type="button" aria-expanded="true" aria-controls="conversation-content" aria-label="Collapse conversations">
+              −
+            </button>
+          </div>
+          <div id="conversation-content">
+            <button id="new-conversation" class="button button-secondary new-conversation" type="button" disabled>
+              + New conversation
+            </button>
+            <ol id="conversation-list" class="conversation-list" aria-live="polite">
+              <li class="conversation-empty">No saved conversations.</li>
+            </ol>
+          </div>
+        </section>
+
         <section class="explorer-section" aria-labelledby="explorer-title">
           <div class="panel-heading">
             <div>
@@ -109,7 +129,7 @@
         <div class="workspace-heading">
           <div>
             <p class="eyebrow">EXPERIMENT WORKSPACE</p>
-            <h1 id="conversation-title">Conversation</h1>
+            <h1 id="conversation-heading">Conversation</h1>
           </div>
           <div class="catalogue-controls" aria-label="Puter model catalogue">
             <label class="model-picker">
@@ -136,6 +156,7 @@
         </section>
 
         <div id="error-banner" class="error-banner" role="alert" hidden></div>
+        <p id="conversation-status" class="conversation-status" role="status" hidden></p>
         <div id="conversation" class="conversation" aria-live="polite">
           <div class="empty-state" id="empty-state">
             <div class="empty-icon" aria-hidden="true">AI</div>
@@ -156,7 +177,7 @@
             disabled
           ></textarea>
           <div class="composer-footer">
-            <span class="privacy-note">Conversation text stays in this tab; history stores metadata only.</span>
+            <span class="privacy-note">Conversation content is stored locally; sending a message shares it with Puter.</span>
             <div class="composer-actions">
               <button id="stop-button" class="button button-secondary" type="button" disabled>Stop</button>
               <button id="send-button" class="button button-primary" type="submit" disabled>
@@ -181,7 +202,7 @@
             R
           </button>
         </div>
-        <p class="history-caption">Recent request metadata. Prompts and responses are not stored.</p>
+        <p class="history-caption">Recent request metadata; conversation text is stored in local conversations.</p>
         <ol id="history-list" class="history-list">
           <li class="history-empty">No requests recorded yet.</li>
         </ol>

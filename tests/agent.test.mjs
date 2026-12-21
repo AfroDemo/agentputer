@@ -31,6 +31,8 @@ function mockPuter(replies) {
 test("the agent invokes multiple filesystem tools and continues to a final response", async () => {
   const toolCalls = [];
   const activities = [];
+  const savedMessages = [];
+  const progressMessages = [];
   const { puter, calls } = mockPuter([
     [
       { type: "text", text: "I will inspect the project. " },
@@ -47,11 +49,14 @@ test("the agent invokes multiple filesystem tools and continues to a final respo
     puter,
     messages: [{ role: "user", content: "Explain the application architecture." }],
     model: "deepseek/deepseek-v4-flash",
+    provider: "deepseek",
     projectId: "project-id",
     executeTool: async (name, args, projectId) => {
       toolCalls.push({ name, args, projectId });
       return { ok: true, result: `output for ${name}` };
     },
+    onAssistantProgress: (progress) => progressMessages.push(progress),
+    onMessage: async (entry) => savedMessages.push(entry),
     onTool: (activity) => activities.push(activity),
   });
 
@@ -71,6 +76,17 @@ test("the agent invokes multiple filesystem tools and continues to a final respo
     ["list_directory", "read_file", "search_files", "get_project_structure", "get_file_info"],
   );
   assert.equal(activities.filter(({ status }) => status === "running").length, 3);
+  assert.deepEqual(savedMessages.map(({ message }) => message.role), [
+    "assistant",
+    "tool",
+    "tool",
+    "assistant",
+    "tool",
+    "assistant",
+  ]);
+  assert.equal(savedMessages[0].provider_id, "deepseek");
+  assert.equal(savedMessages[0].model_id, "deepseek/deepseek-v4-flash");
+  assert.ok(progressMessages.length > 0);
 });
 
 test("tool errors are sent back to Puter before it generates the final answer", async () => {

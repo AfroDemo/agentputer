@@ -7,7 +7,7 @@ Puter AI Coding Lab is an experimental, local-first workspace for evaluating cod
 - FastAPI serves the dashboard and the local health, model, project, filesystem, tool-execution, and request-history endpoints.
 - The browser loads the official Puter.js SDK and sends chat requests directly to Puter. Puter handles authentication and its User-Pays flow; the backend never receives or stores Puter credentials.
 - When Puter streams a function call, the browser sends its name and arguments to the local tool endpoint. The backend validates the operation, confines it to the selected project, and returns the result to the browser. The browser sends the tool result back to Puter and continues the streaming conversation.
-- SQLite stores request metadata and the last selected project path. Conversation text and file contents are not saved to SQLite.
+- SQLite stores request metadata, project selection, conversations, and ordered message history, including tool calls and results.
 - Model requests and requested source-file contents are sent from the browser to Puter. Select only repositories and files you are comfortable sharing with the selected model/provider.
 
 ## Prerequisites
@@ -40,7 +40,7 @@ Select **Sign in with Puter** in the dashboard. The official SDK opens Puter's b
 
 ## Select and inspect a project
 
-Choose **Browse…** in the **Project** panel to open the native folder chooser, or enter an absolute path and choose **Open project**. On Linux, the native chooser uses `zenity`; if it is unavailable, the path field remains available. Paths beginning with `~` are supported. The backend validates that the directory exists and is readable, then remembers the canonical path locally so it can restore the project at the next startup. Enter another path and open it to switch projects; switching clears the current in-memory conversation.
+Choose **Browse…** in the **Project** panel to open the native folder chooser, or enter an absolute path and choose **Open project**. On Linux, the native chooser uses `zenity`; if it is unavailable, the path field remains available. Paths beginning with `~` are supported. The backend validates that the directory exists and is readable, then remembers the canonical path locally so it can restore the project at the next startup. Switching projects does not transfer or delete conversations; use the conversation sidebar to reopen one associated with another project.
 
 Use the expandable **Explorer** tree to browse directories and preview UTF-8 text files. **Search project** supports literal case-sensitive or case-insensitive matches in filenames, contents, or both, with optional comma-separated extensions such as `.py, .js`. Search results include relative paths and content line numbers.
 
@@ -57,6 +57,16 @@ The browser provides these function definitions to Puter.js, and the local backe
 Tool requests are executed sequentially in a bounded streaming loop. Tool activity appears in the conversation. The backend offers no file-writing, terminal, or Git execution endpoint in this phase.
 
 Use **Copy response** on an assistant message to copy its response text to the clipboard.
+
+## Conversations and local persistence
+
+Conversations are stored in the existing SQLite database in the application data directory. The schema contains `conversations` records (UUID, title, associated project, provider/model, status, and timestamps) and ordered `conversation_messages` records (role, content, tool-call data, full message payload, completion state, and response provider/model). Foreign keys cascade message deletion only when its conversation is deleted. Database initialization adds the conversation tables and indexes without dropping experiment history or project settings.
+
+The sidebar lists conversations across previously selected projects. Create, reopen, rename, delete, or collapse the list from the dashboard. New conversation titles are generated from the first user message and can be changed manually. The active conversation is restored on startup; opening a conversation restores its project and provider/model selection when available. Conversation history remains available if its project directory is missing, but project tools cannot access that unavailable directory.
+
+User messages and system context are saved before a request is sent. Completed assistant messages and tool results are saved as the agent loop proceeds, and streamed assistant text is periodically saved so an interrupted request can be recovered. A request still marked running when reopened is labeled interrupted; unanswered tool calls receive an error result so the saved history remains structurally valid for a subsequent turn. Stable message IDs prevent duplicate inserts when a save is retried.
+
+Prompts, responses, system context, and tool results are persisted locally. They are sent to Puter only when the user explicitly sends a chat request; project file contents are not independently indexed or stored outside message/tool history. Puter credentials are handled by the official SDK and are never stored by this application. Protect the local database as it may contain private conversation content.
 
 ## Filesystem security boundaries
 
@@ -81,10 +91,10 @@ The app requests streaming chat responses and displays token usage when provided
 
 ## Data locations
 
-- Experiment history and last selected project: `~/.puter-ai-coding-lab/experiments.sqlite3`
+- Experiment history, project settings, and conversation history: `~/.puter-ai-coding-lab/experiments.sqlite3`
 - Override the data directory with `PUTER_LAB_DATA_DIR`.
 
-The database stores project path and request metadata only, not project contents, prompts, responses, or Puter credentials.
+The database stores project paths, request metadata, prompts, responses, system messages, and tool results, but not Puter credentials or independent copies of project files.
 
 ## Tests
 
@@ -93,12 +103,11 @@ python -m pytest
 node --test tests/*.test.mjs
 ```
 
-Python tests cover project selection, filesystem access, search, exclusions, confinement, limits, request history, and tool endpoints. Node tests cover the catalogue with injected Puter APIs and the browser agent loop with mocked stream chunks; they do not prove an external Puter request succeeded.
+Python tests cover project selection, filesystem access, search, exclusions, confinement, limits, request history, conversation migration and persistence, and tool endpoints. Node tests cover the catalogue with injected Puter APIs and the browser agent loop with mocked stream chunks; they do not prove an external Puter request succeeded.
 
 ## Limitations
 
 - Real Puter authentication, model availability, and end-to-end tool calling require an authenticated browser session with network access. Automated tests do not simulate the external service.
-- The project chooser accepts a local path rather than opening a native directory picker.
-- Conversations live in browser memory and are lost when the page is reloaded or a different project is selected.
+- Real browser refresh and external Puter authentication/model/tool behavior require a local browser session; automated tests cover backend persistence and mock the agent stream.
 - Binary files, symlinks, excluded paths, files over the size limit, and directories beyond the configured result caps are not available to the model.
 - Filesystem modifications, terminal execution, Git operations, approval workflows, and autonomous execution beyond the bounded read-only tool loop are out of scope.

@@ -162,10 +162,13 @@ export async function runAgentTurn({
   puter,
   messages,
   model,
+  provider,
   projectId,
   signal,
   executeTool = executeProjectTool,
   onText = () => {},
+  onAssistantProgress = () => {},
+  onMessage = async () => {},
   onTool = () => {},
   onUsage = () => {},
   onLimitReached = () => {},
@@ -189,6 +192,7 @@ export async function runAgentTurn({
     }
 
     let roundText = "";
+    const assistantMessageId = crypto.randomUUID();
     const toolChunks = [];
     for await (const chunk of stream) {
       if (chunk.type === "error") {
@@ -200,6 +204,10 @@ export async function runAgentTurn({
         roundText += chunk.text;
         responseText += chunk.text;
         onText(chunk.text);
+        onAssistantProgress({
+          id: assistantMessageId,
+          message: { role: "assistant", content: roundText },
+        });
       } else if (chunk.type === "tool_use") {
         toolChunks.push(chunk);
       } else if (chunk.type === "usage" && chunk.usageDetails) {
@@ -208,7 +216,14 @@ export async function runAgentTurn({
     }
 
     if (toolChunks.length === 0) {
-      history.push({ role: "assistant", content: roundText });
+      const message = { role: "assistant", content: roundText };
+      history.push(message);
+      await onMessage({
+        id: assistantMessageId,
+        message,
+        provider_id: provider,
+        model_id: model,
+      });
       return { messages: history, responseText, toolCallCount, exhausted: false };
     }
     if (toolChunks.length > MAX_TOOL_CALLS_PER_ROUND) {
@@ -216,10 +231,17 @@ export async function runAgentTurn({
     }
 
     const calls = toolChunks.map(toolCallFromChunk);
-    history.push({
+    const assistantMessage = {
       role: "assistant",
       content: roundText || null,
       tool_calls: calls.map((call) => call.messageCall),
+    };
+    history.push(assistantMessage);
+    await onMessage({
+      id: assistantMessageId,
+      message: assistantMessage,
+      provider_id: provider,
+      model_id: model,
     });
 
     for (const call of calls) {
@@ -252,7 +274,9 @@ export async function runAgentTurn({
         });
         result = JSON.parse(resultContent);
       }
-      history.push({ role: "tool", tool_call_id: call.id, content: resultContent });
+      const toolMessage = { role: "tool", tool_call_id: call.id, content: resultContent };
+      history.push(toolMessage);
+      await onMessage({ id: crypto.randomUUID(), message: toolMessage });
       onTool({ ...activity, status: result?.ok === false ? "error" : "complete", result });
       if (messageSize(history) > MAX_CONVERSATION_CHARS) {
         onLimitReached("The project context reached the 100,000 character limit. Start a new conversation to continue.");

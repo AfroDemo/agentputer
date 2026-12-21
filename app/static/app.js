@@ -23,9 +23,16 @@ const state = {
   catalogue: null,
   catalogueLoading: false,
   savedSelection: readModelSelection(browserStorage),
+  conversations: [],
+  conversation: null,
+  conversationId: null,
   messages: [],
   project: null,
   controller: null,
+  progressTimer: null,
+  progressPending: null,
+  progressRevision: 0,
+  progressError: null,
   toolActivities: new Map(),
 };
 
@@ -36,6 +43,10 @@ const elements = {
   browseProject: document.querySelector("#browse-project"),
   chatForm: document.querySelector("#chat-form"),
   catalogueStatus: document.querySelector("#catalogue-status"),
+  conversationContent: document.querySelector("#conversation-content"),
+  conversationHeading: document.querySelector("#conversation-heading"),
+  conversationList: document.querySelector("#conversation-list"),
+  conversationStatus: document.querySelector("#conversation-status"),
   conversation: document.querySelector("#conversation"),
   emptyState: document.querySelector("#empty-state"),
   errorBanner: document.querySelector("#error-banner"),
@@ -45,6 +56,7 @@ const elements = {
   historyList: document.querySelector("#history-list"),
   messageInput: document.querySelector("#message-input"),
   modelSelect: document.querySelector("#model-select"),
+  newConversation: document.querySelector("#new-conversation"),
   modelDetails: document.querySelector("#model-details"),
   modelSearch: document.querySelector("#model-search"),
   providerSelect: document.querySelector("#provider-select"),
@@ -70,6 +82,7 @@ const elements = {
   sendButton: document.querySelector("#send-button"),
   stopButton: document.querySelector("#stop-button"),
   tokenUsage: document.querySelector("#token-usage"),
+  toggleConversations: document.querySelector("#toggle-conversations"),
 };
 
 function setStatus(element, label, tone) {
@@ -96,12 +109,16 @@ function updateControls() {
   elements.authButton.disabled = !window.puter?.auth || busy;
   elements.authButton.textContent = signedIn ? "Signed in with Puter" : "Sign in with Puter";
   elements.messageInput.disabled = !signedIn || !hasProject || busy || state.catalogueLoading || !hasSelectedModel;
+  elements.newConversation.disabled = busy || !hasProject || !hasSelectedModel;
   elements.modelSelect.disabled = busy || state.catalogueLoading || elements.modelSelect.options.length === 0;
   elements.providerSelect.disabled = busy || state.providers.length === 0 || state.catalogueLoading;
   elements.modelSearch.disabled = state.models.length === 0 || state.catalogueLoading;
   elements.refreshCatalogue.disabled = state.catalogueLoading;
   elements.sendButton.disabled = !signedIn || !hasProject || busy || state.catalogueLoading || !hasSelectedModel;
   elements.stopButton.disabled = !busy;
+  for (const action of elements.conversationList.querySelectorAll("button")) {
+    action.disabled = busy;
+  }
 
   elements.projectPathInput.disabled = busy;
   elements.browseProject.disabled = busy;
@@ -186,6 +203,33 @@ function resetConversation() {
   elements.tokenUsage.textContent = "";
 }
 
+function setConversationStatus(status) {
+  elements.conversationStatus.className = "conversation-status";
+  if (!status || status === "idle") {
+    elements.conversationStatus.hidden = true;
+    elements.conversationStatus.textContent = "";
+    return;
+  }
+  elements.conversationStatus.hidden = false;
+  if (status === "interrupted") {
+    elements.conversationStatus.classList.add("conversation-status-interrupted");
+    elements.conversationStatus.textContent =
+      "This conversation has an interrupted request. Previous messages and completed tool results are restored; you can continue.";
+  } else {
+    elements.conversationStatus.textContent = "A request is in progress…";
+  }
+}
+
+function updateConversationHeading() {
+  elements.conversationHeading.textContent = state.conversation?.title || "Conversation";
+}
+
+function relativeConversationTime(timestamp) {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString();
+}
+
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -236,10 +280,15 @@ async function selectProject(path) {
       body: JSON.stringify({ path }),
     });
     setProject(data.project);
+    state.conversation = null;
+    state.conversationId = null;
     resetConversation();
+    updateConversationHeading();
+    setConversationStatus(null);
     elements.searchResults.replaceChildren();
     elements.projectMessage.textContent = "Project opened. AI tools are read-only.";
     await loadTree();
+    await loadConversations();
   } catch (error) {
     elements.projectMessage.textContent = error.message;
   }
@@ -531,31 +580,48 @@ function renderModelOptions(preferredModel = "", persistSelection = false) {
   const selected = visibleModels.find((model) => modelIdentifier(model) === preferredModel)
     || visibleModels[0]
     || null;
+  let selectedIdentifier = selected ? modelIdentifier(selected) : "";
   if (selected) {
-    elements.modelSelect.value = modelIdentifier(selected);
+    elements.modelSelect.value = selectedIdentifier;
     renderModelDetails(selected);
-    if (persistSelection) {
-      state.savedSelection.provider = elements.providerSelect.value;
-      state.savedSelection.model = modelIdentifier(selected);
-      writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
-    }
   } else {
     renderModelDetails(null);
   }
-  elements.catalogueStatus.textContent = visibleModels.length
+  if (!selected && preferredModel) {
+    const option = document.createElement("option");
+    option.value = preferredModel;
+    option.textContent = `${preferredModel} (not currently listed)`;
+    elements.modelSelect.append(option);
+    elements.modelSelect.value = preferredModel;
+    selectedIdentifier = preferredModel;
+  }
+  if (persistSelection && selectedIdentifier) {
+    state.savedSelection.provider = elements.providerSelect.value;
+    state.savedSelection.model = selectedIdentifier;
+    writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
+  }
+  elements.catalogueStatus.textContent = !selected && preferredModel
+    ? "The saved model is not currently listed for this provider."
+    : visibleModels.length
     ? `${visibleModels.length} model${visibleModels.length === 1 ? "" : "s"} available.`
     : (state.models.length ? "No models match this search." : "No models are available for this provider.");
   updateControls();
 }
 
-async function loadModels(provider, { refresh = false, preferredModel = "" } = {}) {
+async function loadModels(
+  provider,
+  { refresh = false, preferredModel = "", persistSelection = true } = {},
+) {
   if (!state.catalogue) return;
   state.catalogueLoading = true;
   elements.catalogueStatus.textContent = "Loading models…";
   updateControls();
   try {
     state.models = await state.catalogue.listModels(provider, { refresh });
-    renderModelOptions(preferredModel || state.savedSelection.model || "", true);
+    renderModelOptions(
+      preferredModel || state.savedSelection.model || "",
+      persistSelection,
+    );
     state.savedSelection.model = null;
   } catch (error) {
     state.models = [];
@@ -569,7 +635,11 @@ async function loadModels(provider, { refresh = false, preferredModel = "" } = {
   }
 }
 
-async function loadProviders({ refresh = false, preferredProvider = elements.providerSelect.value } = {}) {
+async function loadProviders({
+  refresh = false,
+  preferredProvider = elements.providerSelect.value,
+  preferredModel = state.savedSelection.model,
+} = {}) {
   if (!window.puter?.ai) {
     elements.catalogueStatus.textContent = "Puter.js model discovery is unavailable.";
     return;
@@ -587,6 +657,13 @@ async function loadProviders({ refresh = false, preferredProvider = elements.pro
       option.textContent = provider;
       elements.providerSelect.append(option);
     }
+    if (preferredProvider && !state.providers.includes(preferredProvider)) {
+      state.providers.push(preferredProvider);
+      const option = document.createElement("option");
+      option.value = preferredProvider;
+      option.textContent = `${preferredProvider} (not currently listed)`;
+      elements.providerSelect.append(option);
+    }
     if (state.providers.length === 0) {
       state.models = [];
       elements.modelSelect.replaceChildren();
@@ -600,7 +677,11 @@ async function loadProviders({ refresh = false, preferredProvider = elements.pro
         ? state.savedSelection.provider
       : state.providers[0];
     elements.providerSelect.value = selectedProvider;
-    await loadModels(selectedProvider, { refresh, preferredModel: state.savedSelection.model || "" });
+    await loadModels(selectedProvider, {
+      refresh,
+      preferredModel: preferredModel || "",
+      persistSelection: !state.conversation,
+    });
   } catch (error) {
     state.providers = [];
     state.models = [];
@@ -615,12 +696,251 @@ async function loadProviders({ refresh = false, preferredProvider = elements.pro
 }
 
 async function refreshCatalogue() {
-  const provider = elements.providerSelect.value || null;
+  const provider = state.conversation?.provider_id || elements.providerSelect.value || null;
+  const model = state.conversation?.model_id || elements.modelSelect.value;
   if (!state.catalogue) {
-    await loadProviders();
+    await loadProviders({ preferredProvider: provider, preferredModel: model });
     return;
   }
-  await loadProviders({ refresh: true, preferredProvider: provider });
+  await loadProviders({
+    refresh: true,
+    preferredProvider: provider,
+    preferredModel: model,
+  });
+}
+
+function renderConversationList() {
+  elements.conversationList.replaceChildren();
+  if (state.conversations.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "conversation-empty";
+    empty.textContent = "No saved conversations.";
+    elements.conversationList.append(empty);
+    return;
+  }
+  for (const conversation of state.conversations) {
+    const item = document.createElement("li");
+    item.className = `conversation-entry${conversation.id === state.conversationId ? " conversation-entry-active" : ""}`;
+    const title = document.createElement("button");
+    title.className = "conversation-entry-title";
+    title.type = "button";
+    title.textContent = conversation.title;
+    title.title = conversation.title;
+    title.addEventListener("click", () => {
+      openConversation(conversation.id).catch((error) => showError(error.message));
+    });
+    item.append(title);
+
+    const project = document.createElement("span");
+    project.className = "conversation-entry-project";
+    project.textContent = conversation.project_name;
+    if (!conversation.project_available) project.classList.add("conversation-entry-unavailable");
+    item.append(project);
+
+    const time = document.createElement("time");
+    time.className = "conversation-entry-time";
+    time.dateTime = conversation.last_activity_at;
+    time.textContent = relativeConversationTime(conversation.last_activity_at);
+    item.append(time);
+
+    if (conversation.status === "interrupted" || conversation.status === "running") {
+      const status = document.createElement("span");
+      status.className = "conversation-entry-status conversation-entry-status-interrupted";
+      status.textContent = conversation.status === "running" ? "May have been interrupted" : "Interrupted";
+      item.append(status);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "conversation-entry-actions";
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.textContent = "Rename";
+    rename.addEventListener("click", () => {
+      const titleText = window.prompt("Rename conversation", conversation.title);
+      if (titleText === null || !titleText.trim()) return;
+      updateConversation(conversation.id, { title: titleText.trim() }).catch((error) => showError(error.message));
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", () => {
+      if (window.confirm(`Delete “${conversation.title}” and its saved messages?`)) {
+        deleteConversation(conversation.id).catch((error) => showError(error.message));
+      }
+    });
+    actions.append(rename, remove);
+    item.append(actions);
+    elements.conversationList.append(item);
+  }
+}
+
+async function loadConversations() {
+  const data = await jsonRequest("/api/conversations");
+  state.conversations = data.conversations;
+  renderConversationList();
+  return data;
+}
+
+async function updateConversation(conversationId, update) {
+  const data = await jsonRequest(`/api/conversations/${conversationId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(update),
+  });
+  if (state.conversationId === conversationId) {
+    state.conversation = data.conversation;
+    updateConversationHeading();
+  }
+  await loadConversations();
+}
+
+async function deleteConversation(conversationId) {
+  await jsonRequest(`/api/conversations/${conversationId}`, { method: "DELETE" });
+  if (state.conversationId === conversationId) {
+    state.conversationId = null;
+    state.conversation = null;
+    resetConversation();
+    updateConversationHeading();
+    setConversationStatus(null);
+  }
+  await loadConversations();
+}
+
+async function createConversation() {
+  if (!state.project?.available) {
+    showError("Select an available project before creating a conversation.");
+    return;
+  }
+  if (!elements.providerSelect.value || !elements.modelSelect.value) {
+    showError("Choose an available provider and model first.");
+    return;
+  }
+  const data = await jsonRequest("/api/conversations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider_id: elements.providerSelect.value,
+      model_id: elements.modelSelect.value,
+    }),
+  });
+  state.conversation = data.conversation;
+  state.conversationId = data.conversation.id;
+  resetConversation();
+  updateConversationHeading();
+  setConversationStatus(null);
+  await loadConversations();
+}
+
+function restoreConversationMessages(records) {
+  const toolResults = new Map(
+    records
+      .filter(({ message }) => message.role === "tool" && message.tool_call_id)
+      .map((record) => [record.message.tool_call_id, record.message]),
+  );
+  elements.conversation.replaceChildren(elements.emptyState);
+  elements.emptyState.hidden = true;
+  for (const record of records) {
+    const message = record.message;
+    if (message.role === "system" || message.role === "tool") continue;
+    const content = typeof message.content === "string" ? message.content : "";
+    renderMessage(
+      message.role,
+      content || (message.role === "assistant" && message.tool_calls?.length ? "Requested project tools." : ""),
+    );
+    for (const call of message.tool_calls || []) {
+      let result = toolResults.get(call.id);
+      try {
+        result = result ? JSON.parse(result.content) : null;
+      } catch {
+        result = { ok: false, error: "Saved tool result could not be decoded." };
+      }
+      updateToolActivity({
+        id: call.id,
+        name: call.function?.name || "project tool",
+        arguments: (() => {
+          try {
+            return JSON.parse(call.function?.arguments || "{}");
+          } catch {
+            return {};
+          }
+        })(),
+        status: result ? (result.ok === false ? "error" : "complete") : "running",
+        result,
+      });
+    }
+    if (!record.complete) setConversationStatus("interrupted");
+  }
+  elements.conversation.scrollTop = elements.conversation.scrollHeight;
+}
+
+async function openConversation(conversationId) {
+  if (state.controller) return;
+  const data = await jsonRequest(`/api/conversations/${conversationId}`);
+  state.conversation = data.conversation;
+  state.conversationId = data.conversation.id;
+  state.messages = data.messages.map((record) => record.message);
+  setProject(data.project);
+  resetConversation();
+  state.messages = data.messages.map((record) => record.message);
+  updateConversationHeading();
+  setConversationStatus(data.conversation.status);
+  restoreConversationMessages(data.messages);
+
+  if (data.project.available) {
+    await loadTree();
+  } else {
+    elements.fileTree.replaceChildren();
+    elements.explorerStatus.textContent = "This conversation’s project directory is unavailable.";
+  }
+
+  const provider = data.conversation.provider_id;
+  if (provider && !state.providers.includes(provider)) {
+    state.providers.push(provider);
+    const option = document.createElement("option");
+    option.value = provider;
+    option.textContent = `${provider} (not currently listed)`;
+    elements.providerSelect.append(option);
+  }
+  if (provider) {
+    elements.providerSelect.value = provider;
+    await loadModels(provider, {
+      preferredModel: data.conversation.model_id,
+      persistSelection: false,
+    });
+  }
+  renderConversationList();
+}
+
+async function persistConversationMessage(
+  conversationId,
+  id,
+  message,
+  { complete = true, revision = 0, provider_id, model_id } = {},
+) {
+  return jsonRequest(`/api/conversations/${conversationId}/messages`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message_id: id,
+      message,
+      complete,
+      revision,
+      provider_id,
+      model_id,
+    }),
+  });
+}
+
+async function updateConversationRunStatus(status) {
+  if (!state.conversationId) return;
+  await jsonRequest(`/api/conversations/${state.conversationId}/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+  if (state.conversation) state.conversation.status = status;
+  setConversationStatus(status);
+  await loadConversations();
 }
 
 async function loadHistory() {
@@ -711,46 +1031,121 @@ async function recordRequest(entry) {
   await loadHistory();
 }
 
+function scheduleAssistantProgress(conversationId, id, message, provider, model) {
+  state.progressRevision += 1;
+  state.progressPending = {
+    conversationId,
+    id,
+    message,
+    provider_id: provider,
+    model_id: model,
+    revision: state.progressRevision,
+  };
+  if (state.progressTimer === null) {
+    state.progressTimer = window.setTimeout(() => {
+      state.progressTimer = null;
+      flushAssistantProgress().catch((error) => {
+        state.progressError = error;
+        showError(`Could not save the partial assistant response: ${error.message}`);
+      });
+    }, 350);
+  }
+}
+
+async function flushAssistantProgress() {
+  if (state.progressTimer !== null) {
+    window.clearTimeout(state.progressTimer);
+    state.progressTimer = null;
+  }
+  if (state.progressError) throw state.progressError;
+  const pending = state.progressPending;
+  state.progressPending = null;
+  if (!pending) return;
+  await persistConversationMessage(pending.conversationId, pending.id, pending.message, {
+    complete: false,
+    revision: pending.revision,
+    provider_id: pending.provider_id,
+    model_id: pending.model_id,
+  });
+}
+
 async function sendMessage(event) {
   event.preventDefault();
   clearError();
   const content = elements.messageInput.value.trim();
   if (!content || state.controller || !state.project?.available) return;
 
-  const userMessage = { role: "user", content };
+  if (!state.conversationId) {
+    try {
+      await createConversation();
+    } catch (error) {
+      showError(error.message);
+      return;
+    }
+  }
+
+  const conversationId = state.conversationId;
+  const provider = elements.providerSelect.value;
+  const model = elements.modelSelect.value;
   const project = state.project;
-  const systemMessage = {
+  const requestId = crypto.randomUUID();
+  const systemMessage = state.messages.find((message) => message.role === "system") || {
     role: "system",
     content: `You are a read-only coding research assistant for the selected project "${project.name}". Use the provided project tools to inspect actual source files before answering questions about project structure or behavior. Never claim to have read a file unless a read_file tool call succeeded. All paths are relative to the selected project root; project tools cannot modify files or run commands.`,
   };
-  const messages = [systemMessage, ...state.messages, userMessage];
-  const promptChars = JSON.stringify(messages).length;
-  if (promptChars > 1_000_000) {
+  const userMessage = { role: "user", content };
+  const requestMessages = state.messages.some((message) => message.role === "system")
+    ? [...state.messages, userMessage]
+    : [systemMessage, ...state.messages, userMessage];
+  if (JSON.stringify(requestMessages).length > 1_000_000) {
     showError("This conversation reached the 1,000,000 character limit. Start a new conversation to continue.");
     return;
   }
 
-  state.messages.push(userMessage);
+  try {
+    if (!state.messages.some((message) => message.role === "system")) {
+      await persistConversationMessage(conversationId, crypto.randomUUID(), systemMessage);
+      state.messages.push(systemMessage);
+    }
+    if (state.conversation?.provider_id !== provider || state.conversation?.model_id !== model) {
+      const updated = await jsonRequest(`/api/conversations/${conversationId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider_id: provider, model_id: model }),
+      });
+      state.conversation = updated.conversation;
+    }
+    await persistConversationMessage(conversationId, crypto.randomUUID(), userMessage);
+    state.messages.push(userMessage);
+    await updateConversationRunStatus("running");
+  } catch (error) {
+    showError(`Could not save this message locally: ${error.message}`);
+    return;
+  }
+
   renderMessage("user", content);
   elements.messageInput.value = "";
   const assistantContent = renderMessage("assistant", "");
-  const requestId = crypto.randomUUID();
-  const model = elements.modelSelect.value;
   const startedAt = performance.now();
   const controller = new AbortController();
   elements.tokenUsage.textContent = "";
   state.controller = controller;
+  state.progressError = null;
+  state.progressPending = null;
+  state.progressRevision = 0;
   updateControls();
 
   let responseText = "";
   let errorCode = null;
   let failureMessage = "";
-  let loggedPromptChars = promptChars;
+  let loggedPromptChars = JSON.stringify(requestMessages).length;
+  let agentExhausted = false;
   try {
     const result = await runAgentTurn({
       puter: window.puter,
-      messages,
+      messages: requestMessages,
       model,
+      provider,
       projectId: project.id,
       signal: controller.signal,
       onText: (chunk) => {
@@ -760,7 +1155,22 @@ async function sendMessage(event) {
         if (copyButton) copyButton.disabled = !responseText;
         elements.conversation.scrollTop = elements.conversation.scrollHeight;
       },
-      onTool: updateToolActivity,
+      onAssistantProgress: ({ id, message }) => {
+        scheduleAssistantProgress(conversationId, id, message, provider, model);
+      },
+      onMessage: async ({ id, message, provider_id, model_id }) => {
+        await flushAssistantProgress();
+        await persistConversationMessage(conversationId, id, message, {
+          complete: true,
+          revision: state.progressRevision + 1,
+          provider_id,
+          model_id,
+        });
+        state.messages.push(message);
+      },
+      onTool: async (activity) => {
+        updateToolActivity(activity);
+      },
       onUsage: (usage) => {
         const { inputTokens, outputTokens } = usage;
         if (Number.isFinite(inputTokens) && Number.isFinite(outputTokens)) {
@@ -770,7 +1180,8 @@ async function sendMessage(event) {
       onLimitReached: showError,
     });
     responseText = result.responseText;
-    state.messages = result.messages.filter((message) => message.role !== "system");
+    state.messages = result.messages;
+    agentExhausted = result.exhausted;
     loggedPromptChars = JSON.stringify(result.messages).length;
     if (!responseText && !result.exhausted) {
       assistantContent.textContent = "The model returned no text.";
@@ -784,8 +1195,28 @@ async function sendMessage(event) {
     else elements.requestDuration.textContent = "Request stopped";
   } finally {
     const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
+    try {
+      await flushAssistantProgress();
+    } catch (error) {
+      errorCode ||= "unknown";
+      failureMessage = `Could not persist the partial response: ${error.message}`;
+      showError(failureMessage);
+    }
+    const finalStatus = errorCode || agentExhausted ? "interrupted" : "idle";
+    try {
+      await updateConversationRunStatus(finalStatus);
+    } catch (error) {
+      showError(`Could not update conversation status: ${error.message}`);
+    }
     state.controller = null;
     updateControls();
+    if (finalStatus === "interrupted") {
+      try {
+        await openConversation(conversationId);
+      } catch (error) {
+        showError(`Could not restore the interrupted conversation: ${error.message}`);
+      }
+    }
     if (errorCode !== "cancelled") {
       elements.requestDuration.textContent = `Last request: ${(durationMs / 1000).toFixed(2)} s`;
     }
@@ -808,6 +1239,19 @@ async function sendMessage(event) {
 elements.authButton.addEventListener("click", signIn);
 elements.chatForm.addEventListener("submit", sendMessage);
 elements.stopButton.addEventListener("click", () => state.controller?.abort());
+elements.newConversation.addEventListener("click", () => {
+  createConversation().catch((error) => showError(error.message));
+});
+elements.toggleConversations.addEventListener("click", () => {
+  const expanded = elements.toggleConversations.getAttribute("aria-expanded") === "true";
+  elements.toggleConversations.setAttribute("aria-expanded", String(!expanded));
+  elements.toggleConversations.setAttribute(
+    "aria-label",
+    expanded ? "Expand conversations" : "Collapse conversations",
+  );
+  elements.toggleConversations.textContent = expanded ? "+" : "−";
+  elements.conversationContent.classList.toggle("conversation-content-collapsed", expanded);
+});
 elements.projectForm.addEventListener("submit", (event) => {
   event.preventDefault();
   selectProject(elements.projectPathInput.value.trim());
@@ -830,7 +1274,9 @@ elements.refreshCatalogue.addEventListener("click", () => {
 elements.providerSelect.addEventListener("change", () => {
   state.savedSelection.model = null;
   state.savedSelection.provider = elements.providerSelect.value;
-  loadModels(elements.providerSelect.value);
+  loadModels(elements.providerSelect.value)
+    .then(() => saveConversationModelSelection())
+    .catch((error) => showError(error.message));
 });
 elements.modelSearch.addEventListener("input", () => renderModelOptions(elements.modelSelect.value));
 elements.modelSelect.addEventListener("change", () => {
@@ -839,18 +1285,46 @@ elements.modelSelect.addEventListener("change", () => {
   state.savedSelection.provider = elements.providerSelect.value;
   state.savedSelection.model = elements.modelSelect.value;
   writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
+  saveConversationModelSelection().catch((error) => showError(error.message));
 });
+
+async function saveConversationModelSelection() {
+  if (!state.conversationId || !elements.providerSelect.value || !elements.modelSelect.value) return;
+  const updated = await jsonRequest(`/api/conversations/${state.conversationId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider_id: elements.providerSelect.value,
+      model_id: elements.modelSelect.value,
+    }),
+  });
+  state.conversation = updated.conversation;
+  await loadConversations();
+}
 
 async function initialize() {
   await Promise.all([checkBackend(), loadProject()]);
-  loadHistory().catch((error) => showError(error.message));
   checkPuter();
   await loadProviders();
+  const [conversations] = await Promise.all([loadConversations(), loadHistory()]);
+  if (conversations.active_conversation_id) {
+    await openConversation(conversations.active_conversation_id);
+  } else {
+    state.conversation = null;
+    state.conversationId = null;
+    resetConversation();
+    updateConversationHeading();
+  }
 }
 
 window.addEventListener("load", () => {
   checkPuter();
-  if (!state.catalogue && window.puter?.ai) loadProviders();
+  if (!state.catalogue && window.puter?.ai) {
+    loadProviders({
+      preferredProvider: state.conversation?.provider_id || elements.providerSelect.value,
+      preferredModel: state.conversation?.model_id || state.savedSelection.model,
+    }).catch((error) => showError(error.message));
+  }
 });
 
 initialize().catch((error) => {

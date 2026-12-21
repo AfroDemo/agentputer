@@ -1,11 +1,12 @@
 import logging
+import json
 import shutil
 import sqlite3
 import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -16,11 +17,21 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import database_path, maximum_file_size
 from app.database import (
+    clear_last_active_conversation,
     get_selected_project,
+    get_conversation,
+    get_last_active_conversation_id,
     initialize_database,
+    create_conversation,
+    delete_conversation,
+    list_conversations,
     list_requests,
+    append_conversation_message,
+    rename_conversation,
     save_request,
     save_selected_project,
+    update_conversation_model,
+    update_conversation_status,
 )
 from app.filesystem import (
     FileToolError,
@@ -79,6 +90,66 @@ class ToolExecution(BaseModel):
     project_id: UUID
     name: str = Field(min_length=1, max_length=80)
     arguments: dict[str, Any] = Field(max_length=20)
+
+
+class ConversationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+    model_id: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+
+
+class ConversationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, max_length=120)
+    provider_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    )
+    model_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    )
+
+    @model_validator(mode="after")
+    def validate_update(self) -> "ConversationUpdate":
+        if self.title is None and self.provider_id is None and self.model_id is None:
+            raise ValueError("Provide a title or a complete provider/model selection.")
+        if (self.provider_id is None) != (self.model_id is None):
+            raise ValueError("Provider and model identifiers must be updated together.")
+        if self.title is not None and not self.title.strip():
+            raise ValueError("Conversation titles cannot be empty.")
+        if self.title is not None and any(ord(char) < 32 or ord(char) == 127 for char in self.title):
+            raise ValueError("Conversation titles cannot contain control characters.")
+        return self
+
+
+class ConversationMessageWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message_id: UUID
+    message: dict[str, Any] = Field(min_length=1, max_length=32)
+    complete: bool = True
+    revision: int = Field(default=0, ge=0)
+    provider_id: str | None = Field(default=None, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+    model_id: str | None = Field(default=None, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+
+    @model_validator(mode="after")
+    def validate_message_size(self) -> "ConversationMessageWrite":
+        if len(json.dumps(self.message, ensure_ascii=False)) > 650_000:
+            raise ValueError("Conversation messages cannot exceed 650,000 characters.")
+        return self
+
+
+class ConversationStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["idle", "running", "interrupted"]
 
 
 def create_app(
@@ -174,6 +245,7 @@ def create_app(
         except ProjectError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         project = save_selected_project(request.app.state.db_path, root)
+        clear_last_active_conversation(request.app.state.db_path)
         return {"project": {**project, "available": True}}
 
     @application.post("/api/project/pick")
@@ -222,6 +294,153 @@ def create_app(
         except ProjectError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"path": str(root), "cancelled": False}
+
+    def conversation_details(conversation_id: str, request: Request) -> dict[str, object]:
+        data = get_conversation(request.app.state.db_path, conversation_id)
+        if data is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        conversation = data["conversation"]
+        project_path = conversation["project_path"]
+        try:
+            root = validate_project_root(project_path)
+            if str(root) != project_path:
+                raise ProjectError("Project path is no longer canonical.")
+            project = save_selected_project(request.app.state.db_path, root)
+            project_available = True
+        except ProjectError:
+            project = {
+                "id": str(uuid4()),
+                "path": project_path,
+                "name": conversation["project_name"],
+            }
+            project_available = False
+        return {
+            **data,
+            "conversation": conversation,
+            "project": {**project, "available": project_available},
+        }
+
+    @application.get("/api/conversations")
+    def conversations(request: Request) -> dict[str, object]:
+        entries = list_conversations(request.app.state.db_path)
+        availability: dict[str, bool] = {}
+        for entry in entries:
+            project_path = entry["project_path"]
+            if project_path not in availability:
+                try:
+                    root = validate_project_root(project_path)
+                    availability[project_path] = str(root) == project_path
+                except ProjectError:
+                    availability[project_path] = False
+            entry["project_available"] = availability[project_path]
+        return {
+            "conversations": entries,
+            "active_conversation_id": get_last_active_conversation_id(request.app.state.db_path),
+        }
+
+    @application.post("/api/conversations", status_code=201)
+    def new_conversation(
+        selection: ConversationCreate,
+        request: Request,
+    ) -> dict[str, object]:
+        project = get_selected_project(request.app.state.db_path)
+        if project is None:
+            raise HTTPException(status_code=409, detail="Select a project before creating a conversation.")
+        try:
+            root = validate_project_root(project["path"])
+        except ProjectError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if str(root) != project["path"]:
+            raise HTTPException(status_code=409, detail="Select the project directory again before creating a conversation.")
+        conversation = create_conversation(
+            request.app.state.db_path,
+            str(root),
+            project["name"],
+            selection.provider_id,
+            selection.model_id,
+        )
+        return {"conversation": conversation}
+
+    @application.get("/api/conversations/active")
+    def active_conversation(request: Request) -> dict[str, object]:
+        conversation_id = get_last_active_conversation_id(request.app.state.db_path)
+        if conversation_id is None:
+            return {"conversation": None}
+        return conversation_details(conversation_id, request)
+
+    @application.get("/api/conversations/{conversation_id}")
+    def open_conversation(conversation_id: UUID, request: Request) -> dict[str, object]:
+        return conversation_details(str(conversation_id), request)
+
+    @application.patch("/api/conversations/{conversation_id}")
+    def update_conversation(
+        conversation_id: UUID,
+        update: ConversationUpdate,
+        request: Request,
+    ) -> dict[str, object]:
+        conversation_id = str(conversation_id)
+        conversation = None
+        if update.title is not None:
+            conversation = rename_conversation(
+                request.app.state.db_path,
+                conversation_id,
+                update.title.strip(),
+            )
+        if update.provider_id is not None and update.model_id is not None:
+            conversation = update_conversation_model(
+                request.app.state.db_path,
+                conversation_id,
+                update.provider_id,
+                update.model_id,
+            )
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        return {"conversation": conversation}
+
+    @application.delete("/api/conversations/{conversation_id}")
+    def remove_conversation(conversation_id: UUID, request: Request) -> dict[str, bool]:
+        deleted = delete_conversation(request.app.state.db_path, str(conversation_id))
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        return {"deleted": True}
+
+    @application.put("/api/conversations/{conversation_id}/status")
+    def set_conversation_status(
+        conversation_id: UUID,
+        update: ConversationStatusUpdate,
+        request: Request,
+    ) -> dict[str, bool]:
+        updated = update_conversation_status(
+            request.app.state.db_path,
+            str(conversation_id),
+            update.status,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        return {"updated": True}
+
+    @application.put("/api/conversations/{conversation_id}/messages")
+    def save_conversation_message(
+        conversation_id: UUID,
+        message: ConversationMessageWrite,
+        request: Request,
+    ) -> dict[str, object]:
+        try:
+            saved = append_conversation_message(
+                request.app.state.db_path,
+                str(conversation_id),
+                str(message.message_id),
+                message.message,
+                complete=message.complete,
+                revision=message.revision,
+                provider_id=message.provider_id,
+                model_id=message.model_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if saved is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        return {"message": saved}
 
     @application.get("/api/project/tree")
     def project_directory(
