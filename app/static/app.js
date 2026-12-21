@@ -41,6 +41,8 @@ const state = {
   sidebarCollapsed: false,
 };
 
+let currentToolGroup = null;
+
 const elements = {
   authButton: document.querySelector("#auth-button"),
   authStatus: document.querySelector("#status-auth"),
@@ -221,6 +223,15 @@ async function jsonRequest(url, options = {}) {
   return data;
 }
 
+function isNearBottom(el, threshold = 48) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
+}
+function scrollIfAtBottom() {
+  if (isNearBottom(elements.transcript)) {
+    elements.transcript.scrollTop = elements.transcript.scrollHeight;
+  }
+}
+
 function renderMessage(role, text) {
   elements.emptyState.hidden = true;
   const message = document.createElement("article");
@@ -260,7 +271,7 @@ function renderMessage(role, text) {
   if (copyButton) message.append(copyButton);
   message.append(content);
   elements.transcript.append(message);
-  elements.transcript.scrollTop = elements.transcript.scrollHeight;
+  scrollIfAtBottom();
   return content;
 }
 
@@ -546,6 +557,58 @@ function toolActivityLabel(activity) {
   return `Requested tool: ${activity.name}`;
 }
 
+function createTextStreamer(contentEl) {
+  let buffer = "";
+  let scheduled = false;
+  function flush() {
+    scheduled = false;
+    contentEl.textContent = buffer;
+    const copyButton = contentEl.closest(".message")?.querySelector(".button");
+    if (copyButton) copyButton.disabled = !buffer;
+    scrollIfAtBottom();
+  }
+  return {
+    push(chunk) {
+      buffer += chunk;
+      if (!scheduled) {
+        scheduled = true;
+        requestAnimationFrame(flush);
+      }
+    },
+    value: () => buffer,
+  };
+}
+
+function ensureToolGroup() {
+  document.querySelector(".status-line-thinking")?.remove();
+  if (!currentToolGroup) {
+    currentToolGroup = document.createElement("details");
+    currentToolGroup.className = "tool-group";
+    currentToolGroup.dataset.total = "0";
+    currentToolGroup.dataset.complete = "0";
+    const summary = document.createElement("summary");
+    summary.innerHTML = `<span class="status-dot-pulse"></span><span class="tool-group-label">Working…</span>`;
+    currentToolGroup.append(summary);
+    elements.transcript.append(currentToolGroup);
+  }
+  return currentToolGroup;
+}
+
+function updateToolGroupLabel() {
+  if (!currentToolGroup) return;
+  const total = Number(currentToolGroup.dataset.total || "0");
+  const complete = Number(currentToolGroup.dataset.complete || "0");
+  const dot = currentToolGroup.querySelector(".status-dot-pulse, .status-dot-static");
+  const label = currentToolGroup.querySelector(".tool-group-label");
+  if (complete >= total && total > 0) {
+    if (dot) dot.className = "status-dot-static";
+    if (label) label.textContent = `${complete}/${total} tool calls · done`;
+    currentToolGroup.open = true;
+  } else if (label) {
+    label.textContent = `${complete}/${total} tool calls`;
+  }
+}
+
 function updateToolActivity(activity) {
   let entry = state.toolActivities.get(activity.id);
   if (!entry) {
@@ -561,7 +624,9 @@ function updateToolActivity(activity) {
     status.className = "tool-status";
     entry.append(kind, path, status);
     state.toolActivities.set(activity.id, entry);
-    elements.transcript.append(entry);
+    const group = ensureToolGroup();
+    group.append(entry);
+    group.dataset.total = String(Number(group.dataset.total || "0") + 1);
   }
   const pathEl = entry.querySelector(".tool-path");
   const statusEl = entry.querySelector(".tool-status");
@@ -579,6 +644,7 @@ function updateToolActivity(activity) {
     entry.className = "tool-row running";
     statusEl.textContent = "Running";
   } else {
+    const wasTerminal = entry.classList.contains("complete") || entry.classList.contains("error");
     entry.classList.remove("running");
     entry.classList.toggle("complete", activity.status === "complete");
     entry.classList.toggle("error", activity.status === "error");
@@ -587,8 +653,15 @@ function updateToolActivity(activity) {
     } else {
       statusEl.textContent = "Complete";
     }
+    if (!wasTerminal && (activity.status === "complete" || activity.status === "error")) {
+      const group = currentToolGroup;
+      if (group) {
+        group.dataset.complete = String(Number(group.dataset.complete || "0") + 1);
+        updateToolGroupLabel();
+      }
+    }
   }
-  elements.transcript.scrollTop = elements.transcript.scrollHeight;
+  scrollIfAtBottom();
 }
 
 function renderChangeProposal(proposalData) {
@@ -596,15 +669,17 @@ function renderChangeProposal(proposalData) {
   const item = document.createElement("section");
   item.className = "change-proposal-card";
 
-  const heading = document.createElement("div");
-  heading.className = "change-proposal-heading";
-  const title = document.createElement("h3");
+  const group = document.createElement("details");
+  group.className = "change-proposal-group";
+  const summary = document.createElement("summary");
+  summary.className = "change-proposal-summary";
+  const title = document.createElement("span");
   title.textContent = proposal.title || "Proposed changes";
   const status = document.createElement("span");
   status.className = `change-status change-status-${proposal.status}`;
   status.textContent = proposal.status;
-  heading.append(title, status);
-  item.append(heading);
+  summary.append(title, status);
+  group.append(summary);
 
   for (const operation of operations) {
     const section = document.createElement("section");
@@ -720,7 +795,8 @@ function renderChangeProposal(proposalData) {
     approveAll.addEventListener("click", () => runChangeAction(proposal.id, null, "approve-all", proposalData));
     item.append(approveAll);
   }
-  return item;
+  group.append(item);
+  return group;
 }
 
 function renderChangeReview() {
@@ -734,7 +810,7 @@ function renderChangeReview() {
   }
   elements.changeReview.hidden = state.changeProposals.size === 0;
   elements.changeReviewStatus.textContent = anyPending ? "Awaiting your review" : "";
-  elements.transcript.scrollTop = elements.transcript.scrollHeight;
+  scrollIfAtBottom();
 }
 
 function renderChangeHistory() {
@@ -1249,7 +1325,7 @@ function restoreConversationMessages(records) {
     }
     if (!record.complete) setConversationStatus("interrupted");
   }
-  elements.transcript.scrollTop = elements.transcript.scrollHeight;
+  scrollIfAtBottom();
 }
 
 async function openConversation(conversationId) {
@@ -1464,9 +1540,16 @@ async function sendMessage(event) {
   state.progressError = null;
   state.progressPending = null;
   state.progressRevision = 0;
+  currentToolGroup = null;
+  const thinking = document.createElement("div");
+  thinking.className = "status-line status-line-thinking";
+  thinking.innerHTML = `<span class="status-dot-pulse"></span><span class="status-line-text">Thinking…</span>`;
+  elements.transcript.append(thinking);
+  scrollIfAtBottom();
   updateControls();
 
   let responseText = "";
+  let streamer = null;
   let errorCode = null;
   let failureMessage = "";
   let loggedPromptChars = JSON.stringify(requestMessages).length;
@@ -1482,11 +1565,10 @@ async function sendMessage(event) {
       signal: controller.signal,
       onProposal: proposeChangesFromModel,
       onText: (chunk) => {
+        thinking.remove();
+        if (!streamer) streamer = createTextStreamer(assistantContent);
         responseText += chunk;
-        assistantContent.textContent = responseText;
-        const copyButton = assistantContent.closest(".message")?.querySelector(".button");
-        if (copyButton) copyButton.disabled = !responseText;
-        elements.transcript.scrollTop = elements.transcript.scrollHeight;
+        streamer.push(chunk);
       },
       onAssistantProgress: ({ id, message }) => {
         scheduleAssistantProgress(conversationId, id, message, provider, model);
