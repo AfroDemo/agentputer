@@ -34,6 +34,10 @@ const state = {
   progressRevision: 0,
   progressError: null,
   toolActivities: new Map(),
+  changeProposals: new Map(),
+  proposalSummaries: [],
+  proposalWaiters: new Map(),
+  pendingChangeActions: new Set(),
 };
 
 const elements = {
@@ -48,6 +52,10 @@ const elements = {
   conversationList: document.querySelector("#conversation-list"),
   conversationStatus: document.querySelector("#conversation-status"),
   conversation: document.querySelector("#conversation"),
+  changeHistoryList: document.querySelector("#change-history-list"),
+  changeProposalList: document.querySelector("#change-proposal-list"),
+  changeReview: document.querySelector("#change-review"),
+  changeReviewStatus: document.querySelector("#change-review-status"),
   emptyState: document.querySelector("#empty-state"),
   errorBanner: document.querySelector("#error-banner"),
   explorerStatus: document.querySelector("#explorer-status"),
@@ -57,6 +65,7 @@ const elements = {
   messageInput: document.querySelector("#message-input"),
   modelSelect: document.querySelector("#model-select"),
   newConversation: document.querySelector("#new-conversation"),
+  pendingChanges: document.querySelector("#pending-changes"),
   modelDetails: document.querySelector("#model-details"),
   modelSearch: document.querySelector("#model-search"),
   providerSelect: document.querySelector("#provider-select"),
@@ -71,6 +80,7 @@ const elements = {
   projectSubmit: document.querySelector("#project-submit"),
   refreshHistory: document.querySelector("#refresh-history"),
   refreshCatalogue: document.querySelector("#refresh-catalogue"),
+  refreshChangeHistory: document.querySelector("#refresh-change-history"),
   refreshTree: document.querySelector("#refresh-tree"),
   requestDuration: document.querySelector("#request-duration"),
   searchCase: document.querySelector("#search-case"),
@@ -240,7 +250,7 @@ function setProject(project) {
   state.project = project;
   if (!project) {
     elements.projectName.textContent = "No project selected";
-    elements.projectPath.textContent = "Choose a local directory to enable read-only project tools.";
+    elements.projectPath.textContent = "Choose a local directory to enable project tools.";
     elements.projectPathInput.value = "";
     setStatus(elements.projectIndicator, "No project selected", "neutral");
     elements.fileTree.replaceChildren();
@@ -282,13 +292,15 @@ async function selectProject(path) {
     setProject(data.project);
     state.conversation = null;
     state.conversationId = null;
+    state.changeProposals.clear();
     resetConversation();
     updateConversationHeading();
     setConversationStatus(null);
     elements.searchResults.replaceChildren();
-    elements.projectMessage.textContent = "Project opened. AI tools are read-only.";
+    elements.projectMessage.textContent = "Project opened. File changes require your approval.";
     await loadTree();
     await loadConversations();
+    await loadChangeHistory();
   } catch (error) {
     elements.projectMessage.textContent = error.message;
   }
@@ -517,6 +529,364 @@ function updateToolActivity(activity) {
     }
   }
   elements.conversation.scrollTop = elements.conversation.scrollHeight;
+}
+
+function updatePendingChangeIndicator() {
+  const pending = state.proposalSummaries.filter(
+    (proposal) => proposal.status === "proposed" || proposal.status === "approved",
+  ).length;
+  elements.pendingChanges.hidden = pending === 0;
+  elements.pendingChanges.textContent = pending
+    ? `${pending} change proposal${pending === 1 ? "" : "s"} pending review`
+    : "";
+}
+
+function renderChangeProposal(proposalData) {
+  const { proposal, operations } = proposalData;
+  const item = document.createElement("li");
+  item.className = "change-proposal-card";
+
+  const heading = document.createElement("div");
+  heading.className = "change-proposal-heading";
+  const title = document.createElement("h3");
+  title.textContent = proposal.title;
+  const status = document.createElement("span");
+  status.className = `change-status change-status-${proposal.status}`;
+  status.textContent = proposal.status;
+  heading.append(title, status);
+  item.append(heading);
+
+  for (const operation of operations) {
+    const section = document.createElement("section");
+    section.className = "change-operation";
+    const operationHeading = document.createElement("div");
+    operationHeading.className = "change-operation-heading";
+    const path = document.createElement("strong");
+    path.textContent = operation.absolute_path || operation.path;
+    const kind = document.createElement("span");
+    kind.textContent = operation.operation.replaceAll("_", " ");
+    operationHeading.append(path, kind);
+    section.append(operationHeading);
+
+    const details = document.createElement("p");
+    details.className = "change-line-count";
+    details.textContent = `+${operation.added_lines} / −${operation.removed_lines} lines · ${operation.status}`;
+    section.append(details);
+
+    if (operation.validation_error) {
+      const validation = document.createElement("p");
+      validation.className = "change-validation-error";
+      validation.textContent = `Validation failed: ${operation.validation_error}`;
+      section.append(validation);
+    } else if (operation.diff) {
+      const diff = document.createElement("pre");
+      diff.className = "change-diff";
+      diff.textContent = operation.diff;
+      section.append(diff);
+    }
+
+    if (operation.original_content !== null && operation.original_content !== undefined) {
+      const originalDetails = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = operation.operation === "delete_file"
+        ? "File contents to be deleted"
+        : "Original contents";
+      const original = document.createElement("pre");
+      original.className = "change-content-preview";
+      original.textContent = operation.original_content;
+      originalDetails.append(summary, original);
+      section.append(originalDetails);
+    }
+    if (operation.proposed_content !== null && operation.proposed_content !== undefined) {
+      const proposedDetails = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Proposed contents";
+      const proposed = document.createElement("pre");
+      proposed.className = "change-content-preview";
+      proposed.textContent = operation.proposed_content;
+      proposedDetails.append(summary, proposed);
+      section.append(proposedDetails);
+    } else if (operation.operation === "delete_file" && !operation.validation_error) {
+      const deletionSummary = document.createElement("p");
+      deletionSummary.className = "change-delete-summary";
+      deletionSummary.textContent = "This operation permanently removes this file unless it is undone.";
+      section.append(deletionSummary);
+    }
+
+    if (operation.error) {
+      const error = document.createElement("p");
+      error.className = "change-validation-error";
+      error.textContent = operation.error;
+      section.append(error);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "change-operation-actions";
+    const actionKey = `${proposal.id}:${operation.id}`;
+    const actionPending = state.pendingChangeActions.has(actionKey)
+      || state.pendingChangeActions.has(`${proposal.id}:all`);
+    if (operation.status === "proposed" || operation.status === "approved") {
+      if (!operation.validation_error) {
+        const approve = document.createElement("button");
+        approve.className = "button button-primary";
+        approve.type = "button";
+        approve.textContent = operation.status === "approved"
+          ? "Resume approved apply"
+          : operation.operation === "delete_file"
+            ? "Approve deletion"
+            : "Approve and apply";
+        approve.disabled = actionPending;
+        approve.addEventListener("click", () => runChangeAction(
+          proposal.id,
+          operation.id,
+          "approve",
+          proposalData,
+        ));
+        actions.append(approve);
+      }
+      const reject = document.createElement("button");
+      reject.className = "button button-secondary";
+      reject.type = "button";
+      reject.textContent = "Reject";
+      reject.disabled = actionPending;
+      reject.addEventListener("click", () => runChangeAction(
+        proposal.id,
+        operation.id,
+        "reject",
+        proposalData,
+      ));
+      actions.append(reject);
+    } else if (operation.status === "applied") {
+      const undo = document.createElement("button");
+      undo.className = "button button-secondary";
+      undo.type = "button";
+      undo.textContent = "Undo";
+      undo.disabled = actionPending;
+      undo.addEventListener("click", () => runChangeAction(
+        proposal.id,
+        operation.id,
+        "undo",
+        proposalData,
+      ));
+      actions.append(undo);
+    }
+    if (actionPending) {
+      const applying = document.createElement("span");
+      applying.className = "change-action-pending";
+      applying.textContent = "Saving…";
+      actions.append(applying);
+    }
+    if (actions.childElementCount) section.append(actions);
+    item.append(section);
+  }
+
+  const canApproveAll = operations.length > 1
+    && operations.every((operation) => operation.status === "proposed" && !operation.validation_error);
+  if (canApproveAll) {
+    const approveAll = document.createElement("button");
+    approveAll.className = "button button-primary change-approve-all";
+    approveAll.type = "button";
+    const actionPending = state.pendingChangeActions.has(`${proposal.id}:all`);
+    approveAll.disabled = actionPending;
+    approveAll.textContent = "Approve all changes";
+    approveAll.addEventListener("click", () => runChangeAction(proposal.id, null, "approve-all", proposalData));
+    item.append(approveAll);
+  }
+  return item;
+}
+
+function renderChangeReview() {
+  elements.changeProposalList.replaceChildren();
+  for (const proposal of state.changeProposals.values()) {
+    elements.changeProposalList.append(renderChangeProposal(proposal));
+  }
+  elements.changeReview.hidden = state.changeProposals.size === 0;
+  const pending = [...state.changeProposals.values()]
+    .flatMap(({ operations }) => operations)
+    .filter(({ status }) => status === "proposed" || status === "approved").length;
+  elements.changeReviewStatus.textContent = pending ? `${pending} operation${pending === 1 ? "" : "s"} awaiting review` : "";
+}
+
+function renderChangeHistory() {
+  elements.changeHistoryList.replaceChildren();
+  if (!state.proposalSummaries.length) {
+    const empty = document.createElement("li");
+    empty.className = "conversation-empty";
+    empty.textContent = "No proposed changes.";
+    elements.changeHistoryList.append(empty);
+    updatePendingChangeIndicator();
+    return;
+  }
+  for (const proposal of state.proposalSummaries) {
+    const item = document.createElement("li");
+    item.className = "change-history-entry";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = proposal.title;
+    button.addEventListener("click", async () => {
+      try {
+        const details = await jsonRequest(`/api/change-proposals/${proposal.id}`);
+        state.changeProposals.set(proposal.id, details);
+        renderChangeReview();
+      } catch (error) {
+        showError(`Could not load change history: ${error.message}`);
+      }
+    });
+    const status = document.createElement("span");
+    status.className = `change-status change-status-${proposal.status}`;
+    status.textContent = proposal.status;
+    item.append(button, status);
+    elements.changeHistoryList.append(item);
+  }
+  updatePendingChangeIndicator();
+}
+
+function proposalToolResults(proposalData) {
+  return new Map(proposalData.operations.map((operation) => {
+    let result;
+    if (operation.validation_error) {
+      result = {
+        ok: false,
+        code: "invalid_proposal",
+        error: `${operation.validation_error} The operation was not applied.`,
+      };
+    } else if (operation.status === "applied") {
+      result = {
+        ok: true,
+        status: "applied",
+        operation: operation.operation,
+        path: operation.path,
+      };
+    } else if (operation.status === "rejected") {
+      result = {
+        ok: false,
+        code: "rejected",
+        error: "The local user rejected this proposed change; no file was modified.",
+      };
+    } else if (operation.status === "rolled_back") {
+      result = {
+        ok: false,
+        code: "rolled_back",
+        error: "The proposed change was rolled back.",
+      };
+    } else {
+      result = {
+        ok: false,
+        code: "change_failed",
+        error: operation.error || operation.validation_error || "The change was not applied.",
+      };
+    }
+    return [operation.tool_call_id, result];
+  }));
+}
+
+function settleProposalWaiter(proposalData) {
+  const proposalId = proposalData.proposal.id;
+  const waiter = state.proposalWaiters.get(proposalId);
+  if (!waiter) return;
+  const terminalStatuses = new Set(["applied", "rejected", "failed", "rolled_back"]);
+  if (!proposalData.operations.every((operation) => terminalStatuses.has(operation.status))) return;
+  state.proposalWaiters.delete(proposalId);
+  waiter.signal?.removeEventListener("abort", waiter.abortHandler);
+  waiter.resolve(proposalToolResults(proposalData));
+}
+
+function showProposalDetails(proposalData) {
+  state.changeProposals.set(proposalData.proposal.id, proposalData);
+  renderChangeReview();
+  settleProposalWaiter(proposalData);
+}
+
+async function loadChangeHistory(conversationId = null) {
+  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : "";
+  const data = await jsonRequest(`/api/change-proposals${query}`);
+  state.proposalSummaries = data.proposals;
+  renderChangeHistory();
+  const pending = data.proposals.filter(
+    (proposal) => proposal.status === "proposed" || proposal.status === "approved",
+  );
+  const details = await Promise.all(
+    pending.map((proposal) => jsonRequest(`/api/change-proposals/${proposal.id}`)),
+  );
+  for (const proposal of details) state.changeProposals.set(proposal.proposal.id, proposal);
+  renderChangeReview();
+}
+
+async function runChangeAction(proposalId, operationId, action, proposalData) {
+  const actionKey = operationId ? `${proposalId}:${operationId}` : `${proposalId}:all`;
+  if (state.pendingChangeActions.has(actionKey)) return;
+  const operation = proposalData.operations.find((candidate) => candidate.id === operationId);
+  if (action === "approve" && operation?.operation === "delete_file") {
+    if (!window.confirm(`Permanently delete ${operation.absolute_path || operation.path}?`)) return;
+  }
+  if (action === "approve-all" && !window.confirm("Apply every validated operation in this proposal?")) return;
+  if (action === "undo" && !window.confirm(`Undo the applied change to ${operation?.absolute_path || operation?.path}?`)) return;
+
+  state.pendingChangeActions.add(actionKey);
+  renderChangeReview();
+  try {
+    const url = action === "approve-all"
+      ? `/api/change-proposals/${proposalId}/approve`
+      : `/api/change-proposals/${proposalId}/operations/${operationId}/${action}`;
+    const updated = await jsonRequest(url, { method: "POST" });
+    showProposalDetails(updated);
+    await loadChangeHistory();
+  } catch (error) {
+    showError(`Could not ${action === "undo" ? "undo" : "apply"} the change: ${error.message}`);
+  } finally {
+    state.pendingChangeActions.delete(actionKey);
+    renderChangeReview();
+  }
+}
+
+async function proposeChangesFromModel({ calls, projectId, conversationId, signal }) {
+  try {
+    const data = await jsonRequest("/api/change-proposals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        project_id: projectId,
+        conversation_id: conversationId,
+        operations: calls.map((call) => ({
+          tool_call_id: call.id,
+          name: call.name,
+          arguments: call.input || {},
+        })),
+      }),
+    });
+    showProposalDetails(data);
+    loadChangeHistory().catch((error) => showError(`Could not refresh change history: ${error.message}`));
+    return await new Promise((resolve) => {
+      const abortHandler = () => {
+        state.proposalWaiters.delete(data.proposal.id);
+        resolve(new Map(calls.map((call) => [
+          call.id,
+          {
+            ok: false,
+            code: "cancelled",
+            error: "The request stopped before the pending proposal was resolved; no changes were applied.",
+          },
+        ])));
+      };
+      state.proposalWaiters.set(data.proposal.id, { resolve, signal, abortHandler });
+      signal?.addEventListener("abort", abortHandler, { once: true });
+      if (signal?.aborted) abortHandler();
+      else settleProposalWaiter(data);
+    });
+  } catch (error) {
+    if (signal?.aborted) {
+      return new Map(calls.map((call) => [
+        call.id,
+        { ok: false, code: "cancelled", error: "The request stopped before a proposal was created." },
+      ]));
+    }
+    showError(`Could not create a change proposal: ${error.message}`);
+    return new Map(calls.map((call) => [
+      call.id,
+      { ok: false, code: "proposal_failed", error: error.message },
+    ]));
+  }
 }
 
 function errorCodeFor(error) {
@@ -799,11 +1169,13 @@ async function deleteConversation(conversationId) {
   if (state.conversationId === conversationId) {
     state.conversationId = null;
     state.conversation = null;
+    state.changeProposals.clear();
     resetConversation();
     updateConversationHeading();
     setConversationStatus(null);
   }
   await loadConversations();
+  await loadChangeHistory();
 }
 
 async function createConversation() {
@@ -825,10 +1197,12 @@ async function createConversation() {
   });
   state.conversation = data.conversation;
   state.conversationId = data.conversation.id;
+  state.changeProposals.clear();
   resetConversation();
   updateConversationHeading();
   setConversationStatus(null);
   await loadConversations();
+  await loadChangeHistory();
 }
 
 function restoreConversationMessages(records) {
@@ -878,6 +1252,7 @@ async function openConversation(conversationId) {
   const data = await jsonRequest(`/api/conversations/${conversationId}`);
   state.conversation = data.conversation;
   state.conversationId = data.conversation.id;
+  state.changeProposals.clear();
   state.messages = data.messages.map((record) => record.message);
   setProject(data.project);
   resetConversation();
@@ -908,6 +1283,7 @@ async function openConversation(conversationId) {
       persistSelection: false,
     });
   }
+  await loadChangeHistory(data.project.available ? null : data.conversation.id);
   renderConversationList();
 }
 
@@ -1091,7 +1467,7 @@ async function sendMessage(event) {
   const requestId = crypto.randomUUID();
   const systemMessage = state.messages.find((message) => message.role === "system") || {
     role: "system",
-    content: `You are a read-only coding research assistant for the selected project "${project.name}". Use the provided project tools to inspect actual source files before answering questions about project structure or behavior. Never claim to have read a file unless a read_file tool call succeeded. All paths are relative to the selected project root; project tools cannot modify files or run commands.`,
+    content: `You are a coding assistant for the selected project "${project.name}". Use the read-only project tools to inspect actual source files before answering questions about project structure or behavior. Never claim to have read a file unless a read_file tool call succeeded. When asked to change files, use create_file, edit_file, apply_patch, or delete_file to propose the exact changes; the local user must explicitly approve the operation, individually or through the validated approve-all action, before it can modify disk. Never state that a change was applied unless its tool result says status "applied". A rejection, validation error, stale-file error, or failed apply means no change was made (unless a rollback failure is explicitly reported). All paths are relative to the selected project root. Do not use shell, terminal, Git, package installation, or arbitrary filesystem access. Never propose changes to the coding lab's own source or application-managed data.`,
   };
   const userMessage = { role: "user", content };
   const requestMessages = state.messages.some((message) => message.role === "system")
@@ -1147,7 +1523,9 @@ async function sendMessage(event) {
       model,
       provider,
       projectId: project.id,
+      conversationId,
       signal: controller.signal,
+      onProposal: proposeChangesFromModel,
       onText: (chunk) => {
         responseText += chunk;
         assistantContent.textContent = responseText;
@@ -1265,6 +1643,9 @@ elements.refreshTree.addEventListener("click", () => {
 elements.searchForm.addEventListener("submit", searchProject);
 elements.refreshHistory.addEventListener("click", () => {
   loadHistory().catch((error) => showError(error.message));
+});
+elements.refreshChangeHistory.addEventListener("click", () => {
+  loadChangeHistory().catch((error) => showError(error.message));
 });
 elements.refreshCatalogue.addEventListener("click", () => {
   refreshCatalogue().catch((error) => {

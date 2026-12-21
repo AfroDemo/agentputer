@@ -73,7 +73,17 @@ test("the agent invokes multiple filesystem tools and continues to a final respo
   assert.equal(calls[0].options.stream, true);
   assert.deepEqual(
     calls[0].options.tools.map((tool) => tool.function.name),
-    ["list_directory", "read_file", "search_files", "get_project_structure", "get_file_info"],
+    [
+      "list_directory",
+      "read_file",
+      "search_files",
+      "get_project_structure",
+      "get_file_info",
+      "create_file",
+      "edit_file",
+      "apply_patch",
+      "delete_file",
+    ],
   );
   assert.equal(activities.filter(({ status }) => status === "running").length, 3);
   assert.deepEqual(savedMessages.map(({ message }) => message.role), [
@@ -138,7 +148,7 @@ test("malformed and unknown tool requests return errors without local execution"
     .map((message) => JSON.parse(message.content).code);
   assert.deepEqual(returnedErrors, ["unknown_tool", "invalid_arguments"]);
   assert.equal(executions, 0);
-  assert.equal(PROJECT_TOOLS.length, 5);
+  assert.equal(PROJECT_TOOLS.length, 9);
 });
 
 test("the agent stops after its bounded tool-call loop", async () => {
@@ -161,4 +171,74 @@ test("the agent stops after its bounded tool-call loop", async () => {
   assert.equal(result.toolCallCount, 6);
   assert.equal(result.exhausted, true);
   assert.match(limitMessage, /six-round/);
+});
+
+test("editing tool calls are batched and wait for user review before the model continues", async () => {
+  const { puter, calls } = mockPuter([
+    [
+      { type: "tool_use", id: "call-create", name: "create_file", input: { path: "new.py", content: "print(1)" } },
+      { type: "tool_use", id: "call-edit", name: "edit_file", input: { path: "app.py", content: "updated" } },
+    ],
+    [{ type: "text", text: "The approved changes are complete." }],
+  ]);
+  let releaseReview;
+  let proposalRequest;
+  let directExecutions = 0;
+  const turn = runAgentTurn({
+    puter,
+    messages: [{ role: "user", content: "Add a file and update app.py." }],
+    model: "test:model",
+    projectId: "project-id",
+    conversationId: "conversation-id",
+    executeTool: async () => {
+      directExecutions += 1;
+      return { ok: true };
+    },
+    onProposal: (request) => {
+      proposalRequest = request;
+      return new Promise((resolve) => {
+        releaseReview = resolve;
+      });
+    },
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(directExecutions, 0);
+  assert.equal(proposalRequest.conversationId, "conversation-id");
+  assert.deepEqual(proposalRequest.calls.map(({ name }) => name), ["create_file", "edit_file"]);
+
+  releaseReview(new Map([
+    ["call-create", { ok: true, status: "applied" }],
+    ["call-edit", { ok: false, code: "rejected", error: "User rejected the change." }],
+  ]));
+  const result = await turn;
+
+  assert.equal(calls.length, 2);
+  assert.match(result.responseText, /approved changes/);
+  const toolResults = calls[1].messages.filter((message) => message.role === "tool");
+  assert.match(toolResults[0].content, /"status":"applied"/);
+  assert.match(toolResults[1].content, /"code":"rejected"/);
+});
+
+test("editing tools return a safe error when no approval interface is available", async () => {
+  const { puter, calls } = mockPuter([
+    [{ type: "tool_use", id: "call-delete", name: "delete_file", input: { path: "important.txt" } }],
+    [{ type: "text", text: "No file was deleted." }],
+  ]);
+  let executions = 0;
+  await runAgentTurn({
+    puter,
+    messages: [{ role: "user", content: "Delete important.txt." }],
+    model: "test:model",
+    projectId: "project-id",
+    executeTool: async () => {
+      executions += 1;
+      return { ok: true };
+    },
+  });
+
+  const toolResult = calls[1].messages.find((message) => message.role === "tool");
+  assert.match(toolResult.content, /approval_unavailable/);
+  assert.equal(executions, 0);
 });

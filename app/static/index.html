@@ -35,7 +35,7 @@
             </div>
           </div>
           <p id="project-name" class="project-name">No project selected</p>
-          <p id="project-path" class="project-path">Choose a local directory to enable read-only project tools.</p>
+          <p id="project-path" class="project-path">Choose a local directory to enable project tools.</p>
           <form id="project-form" class="project-form">
             <label for="project-path-input">Project directory path</label>
             <div class="project-path-row">
@@ -75,10 +75,25 @@
           </div>
         </section>
 
+        <section class="change-history-section" aria-labelledby="change-history-title">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">PROJECT AUDIT</p>
+              <h2 id="change-history-title">Change history</h2>
+            </div>
+            <button id="refresh-change-history" class="icon-button" type="button" aria-label="Refresh change history">
+              R
+            </button>
+          </div>
+          <ol id="change-history-list" class="change-history-list" aria-live="polite">
+            <li class="conversation-empty">No proposed changes.</li>
+          </ol>
+        </section>
+
         <section class="explorer-section" aria-labelledby="explorer-title">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">READ-ONLY</p>
+              <p class="eyebrow">PROJECT FILES</p>
               <h2 id="explorer-title">Explorer</h2>
             </div>
             <button id="refresh-tree" class="icon-button" type="button" aria-label="Refresh project files" disabled>
@@ -131,6 +146,7 @@
             <p class="eyebrow">EXPERIMENT WORKSPACE</p>
             <h1 id="conversation-heading">Conversation</h1>
           </div>
+          <span id="pending-changes" class="pending-changes" hidden></span>
           <div class="catalogue-controls" aria-label="Puter model catalogue">
             <label class="model-picker">
               <span>Provider</span>
@@ -157,11 +173,18 @@
 
         <div id="error-banner" class="error-banner" role="alert" hidden></div>
         <p id="conversation-status" class="conversation-status" role="status" hidden></p>
+        <section id="change-review" class="change-review" aria-label="Proposed file changes" hidden>
+          <div class="change-review-heading">
+            <h2>Review proposed changes</h2>
+            <span id="change-review-status" role="status"></span>
+          </div>
+          <ol id="change-proposal-list" class="change-proposal-list"></ol>
+        </section>
         <div id="conversation" class="conversation" aria-live="polite">
           <div class="empty-state" id="empty-state">
             <div class="empty-icon" aria-hidden="true">AI</div>
             <h2>Inspect a codebase with AI</h2>
-            <p>Select a project, sign in with Puter, then ask a question. The model can request read-only tools for that project.</p>
+            <p>Select a project and sign in with Puter to inspect source files and propose changes. File edits always require your approval.</p>
           </div>
         </div>
 

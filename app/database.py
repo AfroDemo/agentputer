@@ -83,6 +83,71 @@ def initialize_database(path: Path) -> None:
             """
         )
         connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS change_proposals (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                project_path TEXT NOT NULL,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'proposed'
+                    CHECK (status IN ('proposed', 'approved', 'rejected', 'applied', 'failed', 'rolled_back')),
+                initiated_by TEXT NOT NULL DEFAULT 'local_user',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                applied_at TEXT,
+                error TEXT
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS change_operations (
+                id TEXT PRIMARY KEY,
+                proposal_id TEXT NOT NULL REFERENCES change_proposals(id) ON DELETE CASCADE,
+                tool_call_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                operation TEXT NOT NULL
+                    CHECK (operation IN ('create_file', 'edit_file', 'apply_patch', 'delete_file')),
+                path TEXT NOT NULL,
+                absolute_path TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'proposed'
+                    CHECK (status IN ('proposed', 'approved', 'rejected', 'applied', 'failed', 'rolled_back')),
+                validation_error TEXT,
+                original_content TEXT,
+                proposed_content TEXT,
+                original_hash TEXT,
+                proposed_hash TEXT,
+                original_mode INTEGER,
+                original_mtime_ns INTEGER,
+                applied_hash TEXT,
+                created_directories_json TEXT NOT NULL DEFAULT '[]',
+                diff TEXT NOT NULL DEFAULT '',
+                added_lines INTEGER NOT NULL DEFAULT 0,
+                removed_lines INTEGER NOT NULL DEFAULT 0,
+                result_json TEXT,
+                error TEXT,
+                approved_at TEXT,
+                applied_at TEXT,
+                undone_at TEXT,
+                UNIQUE (proposal_id, tool_call_id),
+                UNIQUE (proposal_id, sequence)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS change_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                proposal_id TEXT NOT NULL REFERENCES change_proposals(id) ON DELETE CASCADE,
+                operation_id TEXT REFERENCES change_operations(id) ON DELETE CASCADE,
+                event_type TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                details_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_conversations_project_activity "
             "ON conversations(project_path, last_activity_at DESC)"
         )
@@ -90,7 +155,19 @@ def initialize_database(path: Path) -> None:
             "CREATE INDEX IF NOT EXISTS idx_conversation_messages_sequence "
             "ON conversation_messages(conversation_id, sequence)"
         )
-        connection.execute("PRAGMA user_version = 1")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_change_proposals_project "
+            "ON change_proposals(project_path, updated_at DESC)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_change_operations_proposal "
+            "ON change_operations(proposal_id, sequence)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_change_events_proposal "
+            "ON change_events(proposal_id, id)"
+        )
+        connection.execute("PRAGMA user_version = 2")
 
 
 def save_request(path: Path, entry: dict[str, object]) -> None:
@@ -506,6 +583,16 @@ def get_conversation(path: Path, conversation_id: str) -> dict[str, Any] | None:
     }
 
 
+def get_conversation_metadata(path: Path, conversation_id: str) -> dict[str, Any] | None:
+    with _connect(path) as connection:
+        row = connection.execute(
+            "SELECT id, project_path, project_name, provider_id, model_id, status "
+            "FROM conversations WHERE id = ?",
+            (conversation_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
 def rename_conversation(path: Path, conversation_id: str, title: str) -> dict[str, Any] | None:
     timestamp = _now()
     with _connect(path) as connection:
@@ -582,3 +669,344 @@ def delete_conversation(path: Path, conversation_id: str) -> bool:
                     (next_active["id"],),
                 )
     return True
+
+
+def _record_change_event(
+    connection: sqlite3.Connection,
+    proposal_id: str,
+    operation_id: str | None,
+    event_type: str,
+    actor: str,
+    details: dict[str, Any],
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO change_events (
+            proposal_id, operation_id, event_type, actor, details_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            proposal_id,
+            operation_id,
+            event_type,
+            actor,
+            json.dumps(details, ensure_ascii=False, separators=(",", ":")),
+            _now(),
+        ),
+    )
+
+
+def record_change_event(
+    path: Path,
+    proposal_id: str,
+    operation_id: str | None,
+    event_type: str,
+    actor: str,
+    details: dict[str, Any],
+) -> None:
+    with _connect(path) as connection:
+        _record_change_event(
+            connection,
+            proposal_id,
+            operation_id,
+            event_type,
+            actor,
+            details,
+        )
+
+
+def _refresh_change_proposal_status(connection: sqlite3.Connection, proposal_id: str) -> str:
+    rows = connection.execute(
+        "SELECT status FROM change_operations WHERE proposal_id = ? ORDER BY sequence",
+        (proposal_id,),
+    ).fetchall()
+    statuses = [row["status"] for row in rows]
+    if "proposed" in statuses:
+        status = "proposed"
+    elif "approved" in statuses:
+        status = "approved"
+    elif "failed" in statuses:
+        status = "failed"
+    elif "applied" in statuses:
+        status = "applied"
+    elif statuses and all(entry == "rolled_back" for entry in statuses):
+        status = "rolled_back"
+    else:
+        status = "rejected"
+    now = _now()
+    connection.execute(
+        """
+        UPDATE change_proposals
+        SET status = ?, updated_at = ?,
+            applied_at = CASE WHEN ? = 'applied' THEN COALESCE(applied_at, ?) ELSE applied_at END
+        WHERE id = ?
+        """,
+        (status, now, status, now, proposal_id),
+    )
+    return status
+
+
+def create_change_proposal(
+    path: Path,
+    conversation_id: str,
+    project_path: str,
+    operations: list[dict[str, Any]],
+) -> dict[str, Any]:
+    proposal_id = str(uuid4())
+    timestamp = _now()
+    operation_ids: list[str] = []
+    with _connect(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            """
+            INSERT INTO change_proposals (
+                id, conversation_id, project_path, title, status, initiated_by,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, 'AI proposed changes', 'proposed', 'local_user', ?, ?)
+            """,
+            (proposal_id, conversation_id, project_path, timestamp, timestamp),
+        )
+        for sequence, operation in enumerate(operations, 1):
+            operation_id = str(uuid4())
+            operation_ids.append(operation_id)
+            connection.execute(
+                """
+                INSERT INTO change_operations (
+                    id, proposal_id, tool_call_id, sequence, operation, path, absolute_path,
+                    status, validation_error, original_content, proposed_content, original_hash,
+                    proposed_hash, original_mode, original_mtime_ns, applied_hash,
+                    created_directories_json, diff, added_lines, removed_lines
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    operation_id,
+                    proposal_id,
+                    operation["tool_call_id"],
+                    sequence,
+                    operation["operation"],
+                    operation["path"],
+                    operation["absolute_path"],
+                    operation.get("validation_error"),
+                    operation.get("original_content"),
+                    operation.get("proposed_content"),
+                    operation.get("original_hash"),
+                    operation.get("proposed_hash"),
+                    operation.get("original_mode"),
+                    operation.get("original_mtime_ns"),
+                    operation.get("applied_hash"),
+                    json.dumps(operation.get("created_directories", [])),
+                    operation.get("diff", ""),
+                    operation.get("added_lines", 0),
+                    operation.get("removed_lines", 0),
+                ),
+            )
+            _record_change_event(
+                connection,
+                proposal_id,
+                operation_id,
+                "proposed",
+                "local_user",
+                {
+                    "operation": operation["operation"],
+                    "path": operation["path"],
+                    "validation_error": operation.get("validation_error"),
+                },
+            )
+    result = get_change_proposal(path, proposal_id)
+    if result is None:
+        raise RuntimeError("The newly created change proposal could not be retrieved.")
+    return result
+
+
+def _change_operation(row: sqlite3.Row) -> dict[str, Any]:
+    operation = dict(row)
+    operation["created_directories"] = json.loads(operation.pop("created_directories_json"))
+    result = operation.get("result_json")
+    operation["result"] = json.loads(result) if result is not None else None
+    operation.pop("result_json")
+    return operation
+
+
+def get_change_proposal(path: Path, proposal_id: str) -> dict[str, Any] | None:
+    with _connect(path) as connection:
+        proposal = connection.execute(
+            "SELECT * FROM change_proposals WHERE id = ?",
+            (proposal_id,),
+        ).fetchone()
+        if proposal is None:
+            return None
+        operations = connection.execute(
+            "SELECT * FROM change_operations WHERE proposal_id = ? ORDER BY sequence",
+            (proposal_id,),
+        ).fetchall()
+        events = connection.execute(
+            "SELECT id, operation_id, event_type, actor, details_json, created_at "
+            "FROM change_events WHERE proposal_id = ? ORDER BY id",
+            (proposal_id,),
+        ).fetchall()
+    return {
+        "proposal": dict(proposal),
+        "operations": [_change_operation(row) for row in operations],
+        "events": [
+            {
+                **{key: row[key] for key in ("id", "operation_id", "event_type", "actor", "created_at")},
+                "details": json.loads(row["details_json"]),
+            }
+            for row in events
+        ],
+    }
+
+
+def list_change_proposals(
+    path: Path,
+    *,
+    project_path: str | None = None,
+    conversation_id: str | None = None,
+) -> list[dict[str, Any]]:
+    conditions: list[str] = []
+    values: list[str] = []
+    if project_path is not None:
+        conditions.append("project_path = ?")
+        values.append(project_path)
+    if conversation_id is not None:
+        conditions.append("conversation_id = ?")
+        values.append(conversation_id)
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    with _connect(path) as connection:
+        rows = connection.execute(
+            f"""
+            SELECT id, conversation_id, project_path, title, status, initiated_by,
+                   created_at, updated_at, applied_at, error
+            FROM change_proposals {where}
+            ORDER BY updated_at DESC
+            """,
+            values,
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def transition_change_operations(
+    path: Path,
+    proposal_id: str,
+    operation_ids: list[str],
+    *,
+    expected_status: str,
+    new_status: str,
+    actor: str,
+    errors: dict[str, str] | None = None,
+) -> bool:
+    if not operation_ids:
+        return False
+    timestamp = _now()
+    with _connect(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        rows = connection.execute(
+            f"SELECT id, status, validation_error FROM change_operations "
+            f"WHERE proposal_id = ? AND id IN ({','.join('?' for _ in operation_ids)})",
+            [proposal_id, *operation_ids],
+        ).fetchall()
+        if len(rows) != len(set(operation_ids)):
+            return False
+        if any(row["status"] != expected_status for row in rows):
+            return False
+        if new_status == "approved" and any(row["validation_error"] for row in rows):
+            return False
+        for row in rows:
+            operation_id = row["id"]
+            error = (errors or {}).get(operation_id)
+            connection.execute(
+                """
+                UPDATE change_operations
+                SET status = ?, error = ?, approved_at = CASE WHEN ? = 'approved' THEN ? ELSE approved_at END
+                WHERE id = ? AND proposal_id = ?
+                """,
+                (new_status, error, new_status, timestamp, operation_id, proposal_id),
+            )
+            _record_change_event(
+                connection,
+                proposal_id,
+                operation_id,
+                new_status,
+                actor,
+                {"error": error} if error else {},
+            )
+        _refresh_change_proposal_status(connection, proposal_id)
+    return True
+
+
+def record_change_application(
+    path: Path,
+    proposal_id: str,
+    operations: list[dict[str, Any]],
+    *,
+    actor: str,
+) -> None:
+    timestamp = _now()
+    with _connect(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for operation in operations:
+            status = operation["status"]
+            error = operation.get("error")
+            connection.execute(
+                """
+                UPDATE change_operations
+                SET status = ?, applied_hash = ?, created_directories_json = ?,
+                    result_json = ?, error = ?, applied_at = CASE WHEN ? = 'applied' THEN ? ELSE applied_at END
+                WHERE id = ? AND proposal_id = ?
+                """,
+                (
+                    status,
+                    operation.get("applied_hash"),
+                    json.dumps(operation.get("created_directories", [])),
+                    json.dumps(operation.get("result"), ensure_ascii=False)
+                    if operation.get("result") is not None
+                    else None,
+                    error,
+                    status,
+                    timestamp,
+                    operation["id"],
+                    proposal_id,
+                ),
+            )
+            _record_change_event(
+                connection,
+                proposal_id,
+                operation["id"],
+                status,
+                actor,
+                {"error": error} if error else {"applied_hash": operation.get("applied_hash")},
+            )
+        _refresh_change_proposal_status(connection, proposal_id)
+
+
+def record_change_undo(
+    path: Path,
+    proposal_id: str,
+    operation_id: str,
+    *,
+    actor: str,
+    success: bool,
+    error: str | None = None,
+) -> None:
+    timestamp = _now()
+    status = "rolled_back" if success else "applied"
+    event_type = "rolled_back" if success else "undo_failed"
+    with _connect(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            """
+            UPDATE change_operations
+            SET status = ?, error = ?, undone_at = CASE WHEN ? = 1 THEN ? ELSE undone_at END
+            WHERE id = ? AND proposal_id = ?
+            """,
+            (status, error, int(success), timestamp, operation_id, proposal_id),
+        )
+        _record_change_event(
+            connection,
+            proposal_id,
+            operation_id,
+            event_type,
+            actor,
+            {"error": error} if error else {},
+        )
+        _refresh_change_proposal_status(connection, proposal_id)

@@ -290,5 +290,8 @@ def test_existing_experiment_history_survives_database_migration(tmp_path):
 
     assert request == ("old-request", "model-x")
     assert setting == ("/saved/project",)
-    assert version == 1
+    assert version == 2
     assert foreign_keys
+    assert connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'change_proposals'"
+    ).fetchone()

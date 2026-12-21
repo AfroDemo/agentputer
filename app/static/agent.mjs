@@ -81,9 +81,74 @@ export const PROJECT_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "create_file",
+      description: "Propose creating a new UTF-8 text file inside the selected project. Existing files are never overwritten. The user must review and approve the proposal before any file is written.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", minLength: 1, maxLength: 4096, description: "Project-relative file path. Parent directories may be created after approval." },
+          content: { type: "string", maxLength: 262144, description: "Complete proposed UTF-8 file contents." },
+        },
+        required: ["path", "content"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "edit_file",
+      description: "Propose replacing the complete contents of an existing UTF-8 text file. The original file is hash-checked and the user must review and approve the proposal before any write.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", minLength: 1, maxLength: 4096, description: "Project-relative file path." },
+          content: { type: "string", maxLength: 262144, description: "Complete proposed UTF-8 file contents." },
+        },
+        required: ["path", "content"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "apply_patch",
+      description: "Propose an exact targeted replacement in an existing UTF-8 text file. old_text must occur exactly once. The user must review and approve the resulting diff before any write.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", minLength: 1, maxLength: 4096, description: "Project-relative file path." },
+          old_text: { type: "string", minLength: 1, maxLength: 262144, description: "Exact unique section of the current file to replace." },
+          new_text: { type: "string", maxLength: 262144, description: "Replacement text for that exact section." },
+        },
+        required: ["path", "old_text", "new_text"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_file",
+      description: "Propose deleting one regular UTF-8 text file inside the selected project. Never deletes directories. The user must review the file and explicitly approve this high-risk operation.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", minLength: 1, maxLength: 4096, description: "Project-relative file path." },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
 ];
 
 const knownTools = new Set(PROJECT_TOOLS.map((tool) => tool.function.name));
+const changeTools = new Set(["create_file", "edit_file", "apply_patch", "delete_file"]);
 
 function messageSize(messages) {
   return messages.reduce((total, message) => {
@@ -164,8 +229,10 @@ export async function runAgentTurn({
   model,
   provider,
   projectId,
+  conversationId,
   signal,
   executeTool = executeProjectTool,
+  onProposal,
   onText = () => {},
   onAssistantProgress = () => {},
   onMessage = async () => {},
@@ -245,15 +312,57 @@ export async function runAgentTurn({
     });
 
     for (const call of calls) {
+      onTool({
+        id: call.id,
+        name: call.name,
+        arguments: call.input,
+        status: "running",
+      });
+    }
+    const changeCalls = calls.filter((call) => changeTools.has(call.name));
+    let changeResults = new Map();
+    if (changeCalls.length > 0) {
+      if (onProposal) {
+        const proposedResults = await onProposal({
+          calls: changeCalls.map((call) => ({
+            id: call.id,
+            name: call.name,
+            input: call.input,
+          })),
+          projectId,
+          conversationId,
+          signal,
+        });
+        if (proposedResults instanceof Map) changeResults = proposedResults;
+      } else {
+        changeResults = new Map(
+          changeCalls.map((call) => [
+            call.id,
+            {
+              ok: false,
+              code: "approval_unavailable",
+              error: "No user approval interface is available; no project changes were made.",
+            },
+          ]),
+        );
+      }
+    }
+
+    for (const call of calls) {
       toolCallCount += 1;
       const activity = {
         id: call.id,
         name: call.name,
         arguments: call.input,
       };
-      onTool({ ...activity, status: "running" });
       let result;
-      if (!knownTools.has(call.name)) {
+      if (changeTools.has(call.name)) {
+        result = changeResults.get(call.id) || {
+          ok: false,
+          code: "approval_unavailable",
+          error: "The user approval workflow did not return a result; no project changes were made.",
+        };
+      } else if (!knownTools.has(call.name)) {
         result = { ok: false, code: "unknown_tool", error: `Unknown filesystem tool: ${call.name}` };
       } else if (!call.input) {
         result = { ok: false, code: "invalid_arguments", error: "Tool arguments must be a JSON object." };
