@@ -921,12 +921,12 @@ function renderChangeProposal(proposalData) {
   group.append(summary);
 
   for (const operation of [...operations].sort((a, b) => operationRank(a) - operationRank(b))) {
-    group.append(renderChangeOperation(proposal, operation));
+    group.append(renderChangeOperation(proposal, operation, operations));
   }
   return group;
 }
 
-function renderChangeOperation(proposal, operation) {
+function renderChangeOperation(proposal, operation, operations) {
   const row = document.createElement("div");
   row.className = "change-operation";
   const isPending = operation.status === "proposed" || operation.status === "approved";
@@ -997,7 +997,7 @@ function renderChangeOperation(proposal, operation) {
   actions.className = "change-operation-actions";
   const actionKey = `${proposal.id}:${operation.id}`;
   const actionPending = state.pendingChangeActions.has(actionKey) || state.pendingChangeActions.has("all");
-  const proposalData = { proposal, operations: proposal.operations };
+  const proposalData = { proposal, operations };
   if (isPending && !operation.validation_error) {
     const approve = document.createElement("button");
     approve.className = "button primary compact";
