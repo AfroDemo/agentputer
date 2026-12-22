@@ -89,7 +89,7 @@ A single HTML shell served at `/`. Frameless flat layout with CSS grid:
 - History panel (right sidebar)
 
 ### 4.3 Styling approach
-Custom CSS in `app/static/styles.css` (~1353 lines). Light theme only (dark mode deferred). Design tokens in `:root` (colors `--color-bg`, `--color-surface`, `--color-accent` green `#15803d`, `--color-amber`, `--color-red`, `--radius`, `--hairline`). Hairline `1px` borders, subtle surface tints, compact typography (13px base), monospace for code/diffs.
+Custom CSS in `app/static/styles.css` (~420 lines). Theme system with CSS custom properties: `:root` holds dark tokens, `[data-theme="light"]` holds light tokens, and `[data-theme="system"]` defers to `prefers-color-scheme` via a media query. Theme is applied to `<html>` and persisted in localStorage under `kinu.theme` (values: `dark`, `light`, `system`); an inline script in `<head>` sets `data-theme` before first paint to avoid flash. The header has a theme toggle cycling dark → light → system. Hairline `1px` borders, subtle surface tints, compact typography (13px base), monospace for code/diffs. Reusable empty-state and model-popover patterns share tokens throughout.
 
 ### 4.4 Routing
 Client-side has no router. The browser loads `index.html`; navigation is API-driven (conversation IDs in URL are not used — conversations are opened by clicking sidebar entries which call JS functions directly). Backend routes are all under `/api/*` plus `/` and `/static/*`.
@@ -418,6 +418,10 @@ Verified from source and tests:
 8. **Request history** — metadata-only logging (no content)
 9. **Agent loop** — bounded (6 rounds × 8 calls), streaming text, tool result injection, change-proposal gating, limit reporting
 10. **UI** — transcript with message bubbles, collapsible tool groups, inline change-review dock, composer with inline model picker, file explorer tree, file preview, search, change history sidebar, request history panel
+11. **Theme system** — light/dark/system via CSS custom properties; persisted in localStorage (`kinu.theme`); applied to `<html>` before first paint via inline script; header toggle cycles dark → light → system
+12. **Contextual request history** — visible right-side panel showing recent `/api/requests` entries with model, result status, timestamp, duration, and char counts; toggle button in workspace header
+13. **Model metadata popover** — clicking the model selector shows a fixed-position popover with verified catalogue metadata (provider, context, max tokens, modalities, tool calling, description); dismisses on click-outside/Escape/resize
+14. **Improved empty states** — consistent `renderEmptyState` pattern (icon, heading, explanation) across transcript, search results, file explorer, conversation list, change history, and request history
 
 ## 14. Existing Problems and Technical Debt
 
@@ -506,7 +510,7 @@ Prioritized, small and incremental:
 | Phase | Focus | Key activities |
 |-------|-------|---------------|
 | **Phase 1** (complete) | Frontend foundation | Thinking indicator, bottom-aware scroll, rAF streaming, collapsed tool groups; collapsed change-proposal groups; polished UX |
-| **Phase 2** | Frontend features | Dark mode, contextual history, model metadata popover, improved empty states |
+| **Phase 2** (complete) | Frontend features | Dark mode theme system; contextual request history panel; model metadata popover; improved empty states; helper extraction + tests |
 | **Phase 3** | Frontend integration | Integration tests for approval/tool contract; error-recovery verification |
 | **Phase 4** | Backend | APIRouter organization, execution-isolation broker (Phase 5 plan) if command execution is ever added |
 | **Phase 5** | Testing & stabilization | Full frontend/backend integration testing, regression fixes, production-build verification |
@@ -523,9 +527,9 @@ Roadmap rule: frontend before backend; no backend changes during frontend phases
 | `app/filesystem.py` | `ProjectFilesystem`: read-only tools + propose/apply/undo/rollback; path confinement; exclusions; atomic writes; hash verification |
 | `app/config.py` | `database_path()` and `maximum_file_size()` from env vars |
 | `app/static/index.html` | Single-page dashboard shell (header, sidebar, workspace, composer, history panel) |
-| `app/static/app.js` | Frontend controller: rendering, API client (`jsonRequest`), agent-turn orchestration (`sendMessage`), approval UI, conversation/project/model management |
+| `app/static/app.js` | Frontend controller: rendering, API client (`jsonRequest`), agent-turn orchestration (`sendMessage`), approval UI, conversation/project/model management, theme system, request history, model metadata popover, empty states |
 | `app/static/agent.mjs` | `runAgentTurn`: bounded Puter.js tool-calling loop (6 rounds × 8 calls), streaming text, tool-result injection, proposal gating |
-| `app/static/catalogue.mjs` | Puter.js provider/model discovery with per-provider caching, filtering, localStorage selection persistence |
+| `app/static/catalogue.mjs` | Puter.js provider/model discovery with per-provider caching, filtering, localStorage selection persistence, theme cycle (`THEME_CYCLE`/`nextTheme`), `modelMetadataRows` |
 | `app/static/styles.css` | All visual design: tokens, layout, messages, tool rows, change proposals, composer, sidebar |
 | `tests/test_app.py` | Backend: health, requests, project picker, validation |
 | `tests/test_conversations.py` | Backend: conversations, messages, status recovery |
@@ -543,7 +547,7 @@ Roadmap rule: frontend before backend; no backend changes during frontend phases
 
 - Terminal execution, Git operations, autonomous execution beyond the bounded tool loop
 - Real-time collaboration, multi-user accounts, remote access
-- Dark mode (deferred), framework migration (React/Vue rejected)
+- Dark mode (implemented in Phase 2, not deferred), framework migration (React/Vue rejected)
 - CORS / reverse-proxy deployment (localhost-only by design)
 - Storing Puter credentials server-side
 

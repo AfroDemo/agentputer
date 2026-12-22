@@ -170,7 +170,7 @@ test("the agent stops after its bounded tool-call loop", async () => {
 
   assert.equal(result.toolCallCount, 6);
   assert.equal(result.exhausted, true);
-  assert.match(limitMessage, /six-round/);
+  assert.match(limitMessage, /6-round/);
 });
 
 test("editing tool calls are batched and wait for user review before the model continues", async () => {

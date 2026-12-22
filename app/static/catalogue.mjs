@@ -93,6 +93,25 @@ export function toolCallingStatus(value) {
   return typeof value === "boolean" ? (value ? "Supported" : "Not supported") : "Not provided";
 }
 
+export const THEME_CYCLE = ["dark", "light", "system"];
+
+export function nextTheme(current, cycle = THEME_CYCLE) {
+  const index = cycle.indexOf(current);
+  return cycle[(index + 1) % cycle.length] ?? cycle[0];
+}
+
+export function modelMetadataRows(model) {
+  const rows = [];
+  rows.push(["Provider", model?.provider || "Not provided"]);
+  if (model?.id && model?.puterId && model.id !== model.puterId) rows.push(["Model ID", model.id]);
+  rows.push(["Context window", metadataValue(model?.context)]);
+  rows.push(["Maximum output tokens", metadataValue(model?.max_tokens)]);
+  if (model?.description) rows.push(["Description", model.description]);
+  rows.push(["Modalities", metadataValue(model?.modalities)]);
+  rows.push(["Tool calling", toolCallingStatus(model?.tool_call)]);
+  return rows;
+}
+
 export function filterModels(models, provider, query = "") {
   const normalizedQuery = query.trim().toLocaleLowerCase();
   return models.filter((model) => {

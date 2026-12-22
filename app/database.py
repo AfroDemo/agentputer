@@ -496,18 +496,40 @@ def _recover_unanswered_tool_calls(connection: sqlite3.Connection, conversation_
             (conversation_id,),
         ).fetchall()
     }
-    missing: list[str] = []
+    change_tools = {"create_file", "edit_file", "apply_patch", "delete_file"}
+    missing: list[tuple[str, str | None]] = []
+    missing_ids: set[str] = set()
     for row in rows:
         message = json.loads(row["message_json"])
         for tool_call in message.get("tool_calls", []):
             call_id = tool_call.get("id")
-            if isinstance(call_id, str) and call_id not in responded and call_id not in missing:
-                missing.append(call_id)
-    for call_id in missing:
+            name = tool_call.get("name")
+            function = tool_call.get("function")
+            if not name and isinstance(function, dict):
+                name = function.get("name")
+            if isinstance(call_id, str) and call_id not in responded and call_id not in missing_ids:
+                missing_ids.add(call_id)
+                missing.append((call_id, name))
+    for call_id, tool_name in missing:
         sequence = connection.execute(
             "SELECT COALESCE(MAX(sequence), 0) + 1 FROM conversation_messages WHERE conversation_id = ?",
             (conversation_id,),
         ).fetchone()[0]
+        error = "Tool execution was interrupted before a result was saved."
+        if tool_name in change_tools:
+            proposal = connection.execute(
+                "SELECT p.status FROM change_proposals p "
+                "JOIN change_operations o ON o.proposal_id = p.id "
+                "WHERE o.tool_call_id = ? LIMIT 1",
+                (call_id,),
+            ).fetchone()
+            status = proposal["status"] if proposal is not None else None
+            if status is not None:
+                error = (
+                    "This was interrupted before a result was saved, but a change proposal "
+                    f"for this call exists with status '{status}'. "
+                    "Check change history before re-proposing."
+                )
         message = {
             "role": "tool",
             "tool_call_id": call_id,
@@ -515,7 +537,7 @@ def _recover_unanswered_tool_calls(connection: sqlite3.Connection, conversation_
                 {
                     "ok": False,
                     "code": "interrupted",
-                    "error": "Tool execution was interrupted before a result was saved.",
+                    "error": error,
                 },
                 separators=(",", ":"),
             ),

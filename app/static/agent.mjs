@@ -388,13 +388,13 @@ export async function runAgentTurn({
       await onMessage({ id: crypto.randomUUID(), message: toolMessage });
       onTool({ ...activity, status: result?.ok === false ? "error" : "complete", result });
       if (messageSize(history) > MAX_CONVERSATION_CHARS) {
-        onLimitReached("The project context reached the 100,000 character limit. Start a new conversation to continue.");
+        onLimitReached(`The project context reached the ${MAX_CONVERSATION_CHARS.toLocaleString()} character limit. Start a new conversation to continue.`);
         return { messages: history, responseText, toolCallCount, exhausted: true };
       }
     }
 
     if (round === MAX_TOOL_ROUNDS - 1) {
-      onLimitReached("The agent reached the six-round tool-call limit. Ask a follow-up to continue.");
+      onLimitReached(`The agent reached the ${MAX_TOOL_ROUNDS}-round tool-call limit. Ask a follow-up to continue.`);
       return { messages: history, responseText, toolCallCount, exhausted: true };
     }
   }

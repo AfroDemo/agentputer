@@ -7,7 +7,10 @@ import {
   metadataValue,
   modelIdentifier,
   modelLabel,
+  modelMetadataRows,
+  nextTheme,
   readModelSelection,
+  THEME_CYCLE,
   toolCallingStatus,
   writeModelSelection,
 } from "../app/static/catalogue.mjs";
@@ -133,4 +136,41 @@ test("selected provider and model persist, while storage failures remain non-fat
   };
   assert.deepEqual(readModelSelection(unavailableStorage), { provider: null, model: null });
   assert.equal(writeModelSelection(unavailableStorage, "provider", "model"), false);
+});
+
+test("theme cycles through dark, light, system and wraps around", () => {
+  assert.deepEqual(THEME_CYCLE, ["dark", "light", "system"]);
+  assert.equal(nextTheme("dark"), "light");
+  assert.equal(nextTheme("light"), "system");
+  assert.equal(nextTheme("system"), "dark");
+  assert.equal(nextTheme("dark", ["light", "dark"]), "light");
+  assert.equal(nextTheme("bogus"), "dark");
+});
+
+test("model metadata rows only include verified fields and mark gaps", () => {
+  const full = {
+    provider: "openai",
+    id: "openai/gpt-x",
+    puterId: "provider/model",
+    context: 128000,
+    max_tokens: 4096,
+    description: "A test model",
+    modalities: ["text"],
+    tool_call: true,
+  };
+  const rows = modelMetadataRows(full);
+  const labels = Object.fromEntries(rows);
+  assert.equal(rows[0][0], "Provider");
+  assert.equal(rows[0][1], "openai");
+  assert.ok(rows.some(([label]) => label === "Model ID"));
+  assert.ok(rows.some(([label, value]) => label === "Context window" && value === "128000"));
+  assert.ok(rows.some(([label, value]) => label === "Tool calling" && value === "Supported"));
+  assert.ok(rows.some(([label, value]) => label === "Description" && value === "A test model"));
+
+  const minimal = { id: "provider/model" };
+  const minimalRows = modelMetadataRows(minimal);
+  assert.equal(minimalRows[0][1], "Not provided");
+  assert.ok(minimalRows.some(([label]) => label === "Context window"));
+  assert.ok(minimalRows.some(([label, value]) => label === "Tool calling" && value === "Not provided"));
+  assert.ok(!minimalRows.some(([label]) => label === "Description"));
 });

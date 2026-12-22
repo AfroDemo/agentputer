@@ -6,6 +6,19 @@
     <meta name="color-scheme" content="dark light">
     <title>Kinu</title>
     <link rel="stylesheet" href="/static/styles.css">
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem("kinu.theme") || "system";
+          var html = document.documentElement;
+          if (theme === "system") {
+            html.removeAttribute("data-theme");
+          } else {
+            html.setAttribute("data-theme", theme);
+          }
+        } catch {}
+      })();
+    </script>
     <script defer src="https://js.puter.com/v2/"></script>
     <script type="module" src="/static/app.js"></script>
   </head>
@@ -20,6 +33,10 @@
         <span class="brand-name">Kinu</span>
       </div>
       <div class="shell-spacer"></div>
+      <button id="theme-toggle" class="icon-button" type="button" aria-label="Toggle theme" title="Toggle theme (light/dark/system)">
+        <span class="theme-icon" aria-hidden="true">🌓</span>
+        <span class="label visually-hidden">Toggle theme</span>
+      </button>
       <div class="session-context"><span id="session-title" class="session-title">No session</span></div>
       <button id="auth-button" class="button primary compact" type="button" title="Sign in with Puter">Sign in</button>
     </header>
@@ -103,6 +120,8 @@
       <main class="workspace" id="workspace" aria-labelledby="conversation-heading">
         <div class="workspace-header">
           <h1 id="conversation-heading" class="session-title">New conversation</h1>
+          <span class="shell-spacer"></span>
+          <button id="history-toggle" class="icon-button compact" type="button" aria-expanded="true" aria-controls="history-panel" title="Toggle request history">History</button>
         </div>
 
         <div id="error-banner" class="error-banner" role="alert" hidden></div>
@@ -157,6 +176,7 @@
             </div>
           </div>
         </form>
+        <div id="model-popover" class="model-popover" role="dialog" aria-label="Model details" hidden></div>
         <p id="catalogue-status" class="catalogue-status" role="status" aria-live="polite"></p>
         <details class="model-details-panel">
           <summary>Model details</summary>

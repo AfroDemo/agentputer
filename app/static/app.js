@@ -5,7 +5,10 @@ import {
   metadataValue,
   modelIdentifier,
   modelLabel,
+  modelMetadataRows,
+  nextTheme,
   readModelSelection,
+  THEME_CYCLE,
   toolCallingStatus,
   writeModelSelection,
 } from "./catalogue.mjs";
@@ -17,12 +20,33 @@ try {
   // Storage can be unavailable in restricted browser contexts.
 }
 
+const THEME_LABELS = { dark: "Dark", light: "Light", system: "System" };
+const THEME_STORAGE_KEY = "kinu.theme";
+
+function readTheme() {
+  try {
+    const theme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return THEME_LABELS[theme] ? theme : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function writeTheme(theme) {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Storage can be unavailable; theme still works for this session.
+  }
+}
+
 const state = {
   models: [],
   providers: [],
   catalogue: null,
   catalogueLoading: false,
   savedSelection: readModelSelection(browserStorage),
+  theme: readTheme(),
   conversations: [],
   conversation: null,
   conversationId: null,
@@ -139,6 +163,9 @@ const elements = {
   statusTokens: document.querySelector("#status-tokens"),
   tokenUsage: document.querySelector("#token-usage"),
   sessionTitle: document.querySelector("#session-title"),
+  themeToggle: document.querySelector("#theme-toggle"),
+  historyToggle: document.querySelector("#history-toggle"),
+  modelPopover: document.querySelector("#model-popover"),
 };
 
 function setStatusDot(dotElement, labelElement, connected) {
@@ -148,6 +175,29 @@ function setStatusDot(dotElement, labelElement, connected) {
   if (labelElement) {
     labelElement.textContent = connected ? (labelElement.dataset.connected || "") : labelElement.textContent;
   }
+}
+
+function applyTheme(theme) {
+  const html = document.documentElement;
+  if (theme === "system") {
+    html.removeAttribute("data-theme");
+  } else {
+    html.setAttribute("data-theme", theme);
+  }
+}
+
+function updateThemeToggle() {
+  if (!elements.themeToggle) return;
+  elements.themeToggle.textContent = THEME_LABELS[state.theme] || "System";
+  elements.themeToggle.title = `Theme: ${THEME_LABELS[state.theme] || "System"} (click to change)`;
+}
+
+function toggleTheme() {
+  const current = state.theme || "system";
+  state.theme = nextTheme(current, THEME_CYCLE);
+  applyTheme(state.theme);
+  writeTheme(state.theme);
+  updateThemeToggle();
 }
 
 function showError(message) {
@@ -364,6 +414,25 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderEmptyState({ icon = "○", heading, text, action = null, containerClass = "empty-state", listClass = null }) {
+  const wrapper = document.createElement("div");
+  wrapper.className = containerClass;
+  if (listClass) wrapper.className = listClass;
+  const iconEl = document.createElement("div");
+  iconEl.className = "empty-state-icon";
+  iconEl.setAttribute("aria-hidden", "true");
+  iconEl.textContent = icon;
+  const headingEl = document.createElement("h4");
+  headingEl.className = "empty-state-heading";
+  headingEl.textContent = heading;
+  const textEl = document.createElement("p");
+  textEl.className = "empty-state-text";
+  textEl.textContent = text;
+  wrapper.append(iconEl, headingEl, textEl);
+  if (action) wrapper.append(action);
+  return wrapper;
+}
+
 function setProject(project) {
   state.project = project;
   if (!project) {
@@ -509,7 +578,18 @@ async function loadTree() {
   const count = await populateTree("", root);
   elements.explorerStatus.textContent = count
     ? `${count} top-level entries. Excluded files and symbolic links are hidden.`
-    : "This project directory is empty.";
+    : "";
+  if (count === 0) {
+    root.replaceChildren();
+    const empty = renderEmptyState({
+      icon: "▤",
+      heading: "Empty project",
+      text: "This project directory has no files yet. Add files and refresh the tree to see them here.",
+    });
+    elements.fileTree.replaceChildren(empty);
+  } else {
+    elements.fileTree.replaceChildren(root);
+  }
 }
 
 async function previewFile(path) {
@@ -533,8 +613,12 @@ async function previewFile(path) {
 function renderSearchResults(data) {
   elements.searchResults.replaceChildren();
   if (data.matches.length === 0) {
-    const empty = document.createElement("li");
-    empty.textContent = "No matches found.";
+    const empty = renderEmptyState({
+      icon: "⌕",
+      heading: "No matches found",
+      text: "Nothing matched your search. Try a different term or search in all files.",
+      listClass: "search-results",
+    });
     elements.searchResults.append(empty);
     return;
   }
@@ -891,7 +975,7 @@ function renderChangeHistory() {
   if (!state.proposalSummaries.length) {
     const empty = document.createElement("li");
     empty.className = "session-empty";
-    empty.textContent = "No proposed changes.";
+    empty.textContent = "No proposed changes. Changes you approve will appear here.";
     elements.changeHistoryList.append(empty);
     return;
   }
@@ -1022,8 +1106,8 @@ async function proposeChangesFromModel({ calls, projectId, conversationId, signa
           call.id,
           {
             ok: false,
-            code: "cancelled",
-            error: "The request stopped before the pending proposal was resolved; no changes were applied.",
+            code: "review_pending",
+            error: "This request stopped, but the proposed changes are still saved and may already be approved. Check GET /api/change-proposals (or the Change History panel) for this proposal's current status before re-proposing the same files.",
           },
         ])));
       };
@@ -1093,6 +1177,58 @@ function renderModelDetails(model) {
   detailRow("Tool calling", toolCallingStatus(model.tool_call));
 }
 
+function showModelPopover(model) {
+  if (!model || !elements.modelPopover) return;
+  elements.modelPopover.replaceChildren();
+  const title = document.createElement("p");
+  title.className = "model-popover-title";
+  title.textContent = modelLabel(model);
+  elements.modelPopover.append(title);
+  const provider = document.createElement("p");
+  provider.className = "model-popover-provider";
+  provider.textContent = model.provider || "Unknown provider";
+  elements.modelPopover.append(provider);
+  const grid = document.createElement("dl");
+  grid.className = "model-popover-grid";
+  for (const [label, value] of modelMetadataRows(model)) {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const description = document.createElement("dd");
+    description.textContent = value;
+    grid.append(term, description);
+  }
+  elements.modelPopover.append(grid);
+  if (elements.modelSelect && elements.modelSelect.value === modelIdentifier(model)) {
+    const selected = document.createElement("p");
+    selected.className = "model-popover-foot";
+    selected.textContent = "This model is currently selected.";
+    elements.modelPopover.append(selected);
+  }
+  elements.modelPopover.hidden = false;
+  positionModelPopover();
+}
+
+function positionModelPopover() {
+  if (!elements.modelPopover || elements.modelPopover.hidden) return;
+  const select = elements.modelSelect;
+  if (!select) return;
+  const rect = select.getBoundingClientRect();
+  const width = elements.modelPopover.offsetWidth;
+  let left = rect.left;
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+  if (left < 8) left = 8;
+  let top = rect.bottom + 6;
+  if (top + elements.modelPopover.offsetHeight > window.innerHeight - 8) {
+    top = rect.top - elements.modelPopover.offsetHeight - 6;
+  }
+  elements.modelPopover.style.left = `${Math.max(8, left)}px`;
+  elements.modelPopover.style.top = `${Math.max(8, top)}px`;
+}
+
+function hideModelPopover() {
+  if (elements.modelPopover) elements.modelPopover.hidden = true;
+}
+
 function renderModelOptions(preferredModel = "", persistSelection = false) {
   const visibleModels = filterModels(state.models, elements.providerSelect.value, elements.modelSearch.value)
     .filter((model) => modelIdentifier(model));
@@ -1111,8 +1247,10 @@ function renderModelOptions(preferredModel = "", persistSelection = false) {
   let selectedIdentifier = selected ? modelIdentifier(selected) : "";
   if (selected) {
     elements.modelSelect.value = selectedIdentifier;
+    renderModelDetails(selected);
   } else {
     renderModelDetails(null);
+    hideModelPopover();
   }
   if (!selected && preferredModel) {
     const option = document.createElement("option");
@@ -1240,7 +1378,7 @@ function renderConversationList() {
   if (visible.length === 0) {
     const empty = document.createElement("li");
     empty.className = "session-empty";
-    empty.textContent = "No saved sessions.";
+    empty.textContent = "No saved sessions. Create one above to start a new conversation.";
     elements.conversationList.append(empty);
     return;
   }
@@ -1504,7 +1642,7 @@ async function loadHistory() {
   if (data.requests.length === 0) {
     const empty = document.createElement("li");
     empty.className = "history-empty";
-    empty.textContent = "No requests recorded yet.";
+    empty.textContent = "No requests recorded yet. Your agent activity will appear here.";
     elements.historyList.append(empty);
     return;
   }
@@ -1528,6 +1666,15 @@ async function loadHistory() {
     const duration = document.createElement("span");
     duration.textContent = `${(entry.duration_ms / 1000).toFixed(2)} s`;
     bottom.append(time, duration);
+    if (Number.isFinite(entry.prompt_chars) || Number.isFinite(entry.response_chars)) {
+      const meta = document.createElement("div");
+      meta.className = "history-req-meta";
+      const parts = [];
+      if (Number.isFinite(entry.prompt_chars)) parts.push(`${entry.prompt_chars.toLocaleString()} prompt chars`);
+      if (Number.isFinite(entry.response_chars)) parts.push(`${entry.response_chars.toLocaleString()} response chars`);
+      meta.textContent = parts.join(" · ");
+      bottom.append(meta);
+    }
     item.append(top, bottom);
     elements.historyList.append(item);
   }
@@ -1593,7 +1740,7 @@ async function sendMessage(event) {
   const requestId = crypto.randomUUID();
   const systemMessage = state.messages.find((message) => message.role === "system") || {
     role: "system",
-    content: `You are a coding assistant for the selected project "${project.name}". Use the read-only project tools to inspect actual source files before answering questions about project structure or behavior. Never claim to have read a file unless a read_file tool call succeeded. When asked to change files, use create_file, edit_file, apply_patch, or delete_file to propose the exact changes; the local user must explicitly approve the operation, individually or through the validated approve-all action, before it can modify disk. Never state that a change was applied unless its tool result says status "applied". A rejection, validation error, stale-file error, or failed apply means no change was made (unless a rollback failure is explicitly reported). All paths are relative to the selected project root. Do not use shell, terminal, Git, package installation, or arbitrary filesystem access. Never propose changes to the coding lab's own source or application-managed data.`,
+    content: `You are a coding assistant for the selected project "${project.name}". Use the read-only project tools to inspect actual source files before answering questions about project structure or behavior. Never claim to have read a file unless a read_file tool call succeeded. When asked to change files, use create_file, edit_file, apply_patch, or delete_file to propose the exact changes; the local user must explicitly approve the operation, individually or through the validated approve-all action, before it can modify disk. Never state that a change was applied unless its tool result says status "applied". A rejection, validation error, stale-file error, or failed apply means no change was made (unless a rollback failure is explicitly reported). All paths are relative to the selected project root. Do not use shell, terminal, Git, package installation, or arbitrary filesystem access. Never propose changes to the coding lab's own source or application-managed data. If this conversation was interrupted and you are resuming, check existing change proposals (visible to the user in Change History, retrievable via GET /api/change-proposals) before proposing a file again. A proposal left in 'proposed' or 'approved' status is still awaiting or mid-approval, not failed; do not assume a prior proposal failed unless its result explicitly says status 'rejected', 'failed', or an error code other than 'review_pending'/'interrupted'.`,
   };
   const userMessage = { role: "user", content };
   const requestMessages = state.messages.some((message) => message.role === "system")
@@ -1812,6 +1959,10 @@ function handleGlobalKeydown(event) {
     elements.chatForm.requestSubmit();
   }
   if (event.key === "Escape" || event.key === "Esc") {
+    if (elements.modelPopover && !elements.modelPopover.hidden) {
+      hideModelPopover();
+      return;
+    }
     if (state.controller) {
       state.controller.abort();
     }
@@ -1876,11 +2027,27 @@ elements.modelSearch.addEventListener("input", () => renderModelOptions(elements
 elements.modelSelect.addEventListener("change", () => {
   const model = state.models.find((candidate) => modelIdentifier(candidate) === elements.modelSelect.value);
   renderModelDetails(model);
+  showModelPopover(model);
+  positionModelPopover();
   state.savedSelection.provider = elements.providerSelect.value;
   state.savedSelection.model = elements.modelSelect.value;
   writeModelSelection(browserStorage, state.savedSelection.provider, state.savedSelection.model);
   updateControls();
 });
+elements.themeToggle.addEventListener("click", toggleTheme);
+elements.historyToggle.addEventListener("click", () => {
+  const panel = document.getElementById("history-panel");
+  const expanded = elements.historyToggle.getAttribute("aria-expanded") === "true";
+  const show = !expanded;
+  elements.historyToggle.setAttribute("aria-expanded", String(show));
+  panel.classList.toggle("hidden", !show);
+});
+document.addEventListener("click", (event) => {
+  if (!elements.modelPopover || elements.modelPopover.hidden) return;
+  if (event.target.closest("#model-popover") || event.target === elements.modelSelect) return;
+  hideModelPopover();
+});
+window.addEventListener("resize", () => positionModelPopover());
 elements.messageInput.addEventListener("input", () => {
   adjustTextareaHeight(elements.messageInput);
 });
@@ -1911,6 +2078,8 @@ async function saveConversationModelSelection() {
 if (window.matchMedia("(max-width: 900px)").matches) toggleSidebar();
 
 async function initialize() {
+  applyTheme(state.theme);
+  updateThemeToggle();
   await Promise.all([checkBackend(), loadProject()]);
   checkPuter();
   await loadProviders();
