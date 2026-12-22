@@ -209,6 +209,29 @@ button { cursor: pointer; }
 .change-history-entry { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px; border-radius: 4px; font-size: 12px; }
 .change-history-entry:hover { background: var(--surface-2); }
 .change-history-entry button { flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-history-entry.is-pending::before { content: "●"; color: var(--warn); font-size: 9px; margin-right: 4px; flex-shrink: 0; }
+.change-history-conversation { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.change-history-pending {
+  width: 100%; margin: 0 0 4px; padding: 4px 8px; border-radius: 4px;
+  border: 1px solid var(--warn); background: var(--warn-soft); color: var(--warn);
+  font: 600 11px var(--font-sans, inherit); text-align: left; cursor: pointer;
+}
+.change-history-pending:hover { background: color-mix(in srgb, var(--warn-soft) 70%, var(--surface)); }
+.change-history-pending[hidden] { display: none; }
+.change-history-inspection { margin: 4px 0 6px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); font-size: 11.5px; }
+.change-history-inspection[hidden] { display: none; }
+.change-inspection-title { font-weight: 600; margin: 0 0 2px; overflow-wrap: anywhere; }
+.change-inspection-meta { color: var(--muted); font-size: 11px; margin: 0 0 6px; }
+.change-inspection-operations { display: grid; gap: 4px; margin: 6px 0; }
+.change-inspection-operation { padding: 4px 6px; border-radius: 4px; background: var(--surface); }
+.change-inspection-operation-line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.change-inspection-path { font: 600 11px var(--font-mono); flex: 1 1 auto; overflow-wrap: anywhere; }
+.change-inspection-counts { font: 10.5px var(--font-mono); color: var(--subtle); }
+.change-inspection-diff { margin-top: 4px; }
+.change-inspection-diff > summary { cursor: pointer; font-size: 11px; color: var(--muted); }
+.change-inspection-diff .change-diff { max-height: 180px; }
+.change-inspection-switch { margin-top: 6px; }
+.change-history-entry-button { flex: 1 1 auto; min-width: 0; }
 
 /* ---------- Workspace ---------- */
 .shell-body { grid-column: 2; grid-row: 2; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
