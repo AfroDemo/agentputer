@@ -339,3 +339,16 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 #activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-time { margin-left: auto; font: 11px var(--font-mono); color: var(--subtle); }
 .composer.busy { border-color: var(--accent); }
+
+/* Sidebar: stop long titles pushing past the edge */
+.session-list { grid-template-columns: minmax(0, 1fr); }
+.session-list > li { min-width: 0; }
+.sidebar-section, .sidebar-group { min-width: 0; }
+
+/* Review dock: finished items shrink to one line */
+.change-operation-done { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 6px 12px; }
+.change-operation-done .change-operation-heading { display: contents; }
+.change-operation-done .change-operation-heading strong { font-weight: 500; color: var(--muted); }
+.change-operation-done .change-line-count { margin: 0; }
+.change-operation-done .change-operation-actions { margin: 0 0 0 auto; }
+.change-operation-blocked { background: var(--danger-soft); }

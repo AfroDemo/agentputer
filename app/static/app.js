@@ -735,6 +735,16 @@ function renderDiffInto(pre, text) {
   }
 }
 
+function friendlyValidation(message) {
+  if (/protected/i.test(message)) {
+    return "Kinu isn't allowed to change this file. Reject it and ask for another approach.";
+  }
+  if (/stale|changed on disk|hash/i.test(message)) {
+    return "This file changed after Kinu read it. Reject this and ask Kinu to try again.";
+  }
+  return message;
+}
+
 function renderChangeProposal(proposalData) {
   const { proposal, operations } = proposalData;
   const item = document.createElement("section");
@@ -753,13 +763,18 @@ function renderChangeProposal(proposalData) {
   summary.append(title, status);
   group.append(summary);
 
-  for (const operation of operations) {
+  const rank = (op) => (op.status === "proposed" || op.status === "approved") && !op.validation_error ? 0 : 1;
+  for (const operation of [...operations].sort((a, b) => rank(a) - rank(b))) {
     const section = document.createElement("section");
     section.className = "change-operation";
+    const isPending = operation.status === "proposed" || operation.status === "approved";
+    if (!isPending) section.classList.add("change-operation-done");
+    if (operation.validation_error) section.classList.add("change-operation-blocked");
     const operationHeading = document.createElement("div");
     operationHeading.className = "change-operation-heading";
     const path = document.createElement("strong");
-    path.textContent = operation.absolute_path || operation.path;
+    path.textContent = operation.path || operation.absolute_path;
+    path.title = operation.absolute_path || operation.path;
     const kind = document.createElement("span");
     kind.textContent = operation.operation.replaceAll("_", " ");
     operationHeading.append(path, kind);
@@ -773,9 +788,9 @@ function renderChangeProposal(proposalData) {
     if (operation.validation_error) {
       const validation = document.createElement("div");
       validation.className = "change-validation-error";
-      validation.textContent = `Validation failed: ${operation.validation_error}`;
+      validation.textContent = friendlyValidation(operation.validation_error);
       section.append(validation);
-    } else if (operation.diff) {
+    } else if (operation.diff && isPending) {
       const diff = document.createElement("pre");
       diff.className = "change-diff";
       renderDiffInto(diff, operation.diff);
@@ -1219,14 +1234,17 @@ async function refreshCatalogue() {
 
 function renderConversationList() {
   elements.conversationList.replaceChildren();
-  if (state.conversations.length === 0) {
+  const visible = state.conversations.filter(
+    (conversation) => conversation.title !== "New conversation" || conversation.id === state.conversationId,
+  );
+  if (visible.length === 0) {
     const empty = document.createElement("li");
     empty.className = "session-empty";
     empty.textContent = "No saved sessions.";
     elements.conversationList.append(empty);
     return;
   }
-  for (const conversation of state.conversations) {
+  for (const conversation of visible) {
     const item = document.createElement("li");
     item.className = `session-entry${conversation.id === state.conversationId ? " active" : ""}`;
     const title = document.createElement("button");
