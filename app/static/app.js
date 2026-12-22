@@ -12,6 +12,13 @@ import {
   toolCallingStatus,
   writeModelSelection,
 } from "./catalogue.mjs";
+import {
+  isPendingSummary,
+  isStaleDockUpdate,
+  selectDockProposalIds,
+  sortInbox,
+  summarizeProposals,
+} from "./change-review-isolation.mjs";
 
 let browserStorage = null;
 try {
@@ -60,6 +67,10 @@ const state = {
   toolActivities: new Map(),
   changeProposals: new Map(),
   proposalSummaries: [],
+  recentProposalIds: new Set(),
+  contextRevision: 0,
+  activeConversationTotal: 0,
+  activeConversationPending: 0,
   proposalWaiters: new Map(),
   pendingChangeActions: new Set(),
   changeReviewOpen: null,
@@ -116,6 +127,9 @@ const elements = {
   conversationStatus: document.querySelector("#conversation-status"),
   transcript: document.querySelector("#transcript"),
   changeHistoryList: document.querySelector("#change-history-list"),
+  changeHistoryPending: document.querySelector("#change-history-pending"),
+  changeHistoryInspection: document.querySelector("#change-history-inspection"),
+  changeHistoryGroup: document.querySelector("#change-history-group"),
   changeProposalList: document.querySelector("#change-proposal-list"),
   changeReview: document.querySelector("#change-review"),
   changeReviewToggle: document.querySelector("#change-review-toggle"),
@@ -210,12 +224,35 @@ function toggleTheme() {
 
 function showError(message) {
   elements.errorBanner.textContent = message;
+  elements.errorBanner.classList.remove("is-notice");
+  elements.errorBanner.hidden = false;
+}
+
+function showNotice(message) {
+  elements.errorBanner.textContent = message;
+  elements.errorBanner.classList.add("is-notice");
   elements.errorBanner.hidden = false;
 }
 
 function clearError() {
   elements.errorBanner.textContent = "";
+  elements.errorBanner.classList.remove("is-notice");
   elements.errorBanner.hidden = true;
+}
+
+function reportBulkResult(label, attempted, failures, verb, perOperation = false) {
+  const noun = perOperation ? "operations" : "proposals";
+  const succeeded = attempted - failures.length;
+  const summary = `${succeeded} of ${attempted} ${noun} ${verb}`;
+  if (failures.length === 0) {
+    if (attempted > 0) showNotice(`${label}: ${summary}.`);
+    return;
+  }
+  const detail = failures.slice(0, 3)
+    .map((failure) => (failure.path ? `${failure.path}: ${failure.message}` : failure.message))
+    .join(" ");
+  const extra = failures.length > 3 ? ` (+${failures.length - 3} more)` : "";
+  showError(`${label}: ${summary}; ${failures.length} failed. ${detail}${extra}`);
 }
 
 function toggleSidebar() {
@@ -482,7 +519,7 @@ async function selectProject(path) {
     setProject(data.project);
     state.conversation = null;
     state.conversationId = null;
-    state.changeProposals.clear();
+    resetChangeReviewContext();
     resetConversation();
     updateConversationHeading();
     setConversationStatus(null);
@@ -490,7 +527,8 @@ async function selectProject(path) {
     elements.projectMessage.textContent = "Project opened. File changes require your approval.";
     await loadTree();
     await loadConversations();
-    await loadChangeHistory();
+    await loadChangeReview({ full: true });
+    await loadChangeInbox();
   } catch (error) {
     elements.projectMessage.textContent = error.message;
   }
@@ -995,12 +1033,14 @@ function renderChangeOperation(proposal, operation) {
 function renderChangeReview() {
   elements.changeProposalList.replaceChildren();
   elements.changeReviewActions.replaceChildren();
+  const hasActive = Boolean(state.conversationId);
+  const entries = [...state.changeProposals.values()];
   let anyPending = false;
   let anyApprovable = false;
   let fileCount = 0;
   let totalAdded = 0;
   let totalRemoved = 0;
-  for (const proposal of state.changeProposals.values()) {
+  for (const proposal of entries) {
     elements.changeProposalList.append(renderChangeProposal(proposal));
     const allProposed = proposal.operations.length > 0
       && proposal.operations.every((operation) => operation.status === "proposed" && !operation.validation_error);
@@ -1012,12 +1052,26 @@ function renderChangeReview() {
       if (operation.status === "proposed" || operation.status === "approved") anyPending = true;
     }
   }
-  const hasProposals = state.changeProposals.size > 0;
-  elements.changeReview.hidden = !hasProposals;
 
-  if (!hasProposals) {
+  if (!hasActive) {
+    elements.changeReview.hidden = true;
     elements.changeReviewStatus.textContent = "";
     elements.changeReviewSummary.textContent = "";
+    elements.changeReviewToggle.setAttribute("aria-expanded", "false");
+    elements.changeReviewBody.hidden = true;
+    return;
+  }
+
+  elements.changeReview.hidden = false;
+  if (entries.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "session-empty";
+    empty.textContent = state.activeConversationTotal === 0
+      ? "No changes to review in this conversation."
+      : "No pending changes in this conversation.";
+    elements.changeProposalList.append(empty);
+    elements.changeReviewSummary.textContent = state.activeConversationTotal === 0 ? "No changes" : "No pending changes";
+    elements.changeReviewStatus.textContent = "All handled";
     elements.changeReviewToggle.setAttribute("aria-expanded", "false");
     elements.changeReviewBody.hidden = true;
     return;
@@ -1031,27 +1085,24 @@ function renderChangeReview() {
   elements.changeReviewToggle.setAttribute("aria-expanded", String(shouldOpen));
   elements.changeReviewBody.hidden = !shouldOpen;
 
-  renderChangeReviewActions(anyPending && anyApprovable);
+  renderChangeReviewActions(anyPending, anyApprovable);
   scrollIfAtBottom();
 }
 
-function renderChangeReviewActions(anyPendingAndApprovable) {
+function renderChangeReviewActions(anyPending, anyApprovable) {
   elements.changeReviewActions.replaceChildren();
-  if (!anyPendingAndApprovable) return;
-  const hasPending = [...state.changeProposals.values()].some((proposal) =>
-    proposal.operations.some((operation) => operation.status === "proposed" && !operation.validation_error),
-  );
+  if (!anyPending) return;
   const busy = state.pendingChangeActions.has("all");
   const rejectAll = document.createElement("button");
   rejectAll.className = "button secondary compact";
   rejectAll.type = "button";
-  rejectAll.disabled = !hasPending || busy;
+  rejectAll.disabled = busy;
   rejectAll.textContent = "Reject all";
   rejectAll.addEventListener("click", () => rejectAllChanges());
   const approveAll = document.createElement("button");
   approveAll.className = "button primary compact";
   approveAll.type = "button";
-  approveAll.disabled = !anyPendingAndApprovable || busy;
+  approveAll.disabled = !anyApprovable || busy;
   approveAll.textContent = "Approve all";
   approveAll.addEventListener("click", () => approveAllChanges());
   elements.changeReviewActions.append(rejectAll, approveAll);
@@ -1060,80 +1111,199 @@ function renderChangeReviewActions(anyPendingAndApprovable) {
 async function approveAllChanges() {
   if (state.pendingChangeActions.has("all")) return;
   if (!window.confirm("Apply every validated operation in all proposals?")) return;
+  const activeId = state.conversationId;
   state.pendingChangeActions.add("all");
   renderChangeReview();
+  const attempted = [];
+  const failures = [];
   try {
     for (const proposal of [...state.changeProposals.values()]) {
       const allProposed = proposal.operations.length > 0
         && proposal.operations.every((operation) => operation.status === "proposed" && !operation.validation_error);
       if (!allProposed) continue;
-      const updated = await jsonRequest(`/api/change-proposals/${proposal.id}/approve`, { method: "POST" });
-      showProposalDetails(updated);
+      attempted.push(proposal.proposal.id);
+      try {
+        const updated = await jsonRequest(`/api/change-proposals/${proposal.proposal.id}/approve`, { method: "POST" });
+        showProposalDetails(updated);
+      } catch (error) {
+        failures.push({ id: proposal.proposal.id, message: error.message });
+      }
     }
-  } catch (error) {
-    showError(`Could not apply all changes: ${error.message}`);
   } finally {
     state.pendingChangeActions.delete("all");
-    renderChangeReview();
   }
+  if (activeId && activeId !== state.conversationId) {
+    await loadChangeReview({ full: true }).catch(() => {});
+    await loadChangeInbox().catch(() => {});
+  } else {
+    await loadChangeReview({ full: false }).catch(() => {});
+    await loadChangeInbox().catch(() => {});
+  }
+  renderChangeReview();
+  reportBulkResult("Approve all", attempted.length, failures, "applied");
 }
 
 async function rejectAllChanges() {
   if (state.pendingChangeActions.has("all")) return;
   if (!window.confirm("Reject all proposed changes?")) return;
+  const activeId = state.conversationId;
   state.pendingChangeActions.add("all");
   renderChangeReview();
+  const attempted = [];
+  const failures = [];
   try {
     for (const id of [...state.changeProposals.keys()]) {
-      const fresh = await jsonRequest(`/api/change-proposals/${id}`);
+      let fresh;
+      try {
+        fresh = await jsonRequest(`/api/change-proposals/${id}`);
+      } catch (error) {
+        failures.push({ id, path: "", message: error.message });
+        continue;
+      }
       showProposalDetails(fresh);
       for (const operation of fresh.operations) {
         if (operation.status !== "proposed") continue;
+        attempted.push({ id, path: operation.path });
         try {
           const updated = await jsonRequest(`/api/change-proposals/${id}/operations/${operation.id}/reject`, { method: "POST" });
           showProposalDetails(updated);
         } catch (error) {
-          showError(`Could not reject ${operation.path}: ${error.message}`);
+          failures.push({ id, path: operation.path, message: error.message });
         }
       }
     }
-  } catch (error) {
-    showError(`Could not reject changes: ${error.message}`);
   } finally {
     state.pendingChangeActions.delete("all");
-    renderChangeReview();
+  }
+  if (activeId && activeId !== state.conversationId) {
+    await loadChangeReview({ full: true }).catch(() => {});
+    await loadChangeInbox().catch(() => {});
+  } else {
+    await loadChangeReview({ full: false }).catch(() => {});
+    await loadChangeInbox().catch(() => {});
+  }
+  renderChangeReview();
+  reportBulkResult("Reject all", attempted.length, failures, "rejected", true);
+}
+
+function showInspection(details, conversationId) {
+  const { proposal, operations } = details;
+  const container = elements.changeHistoryInspection;
+  container.replaceChildren();
+  const title = document.createElement("p");
+  title.className = "change-inspection-title";
+  title.textContent = proposal.title;
+  const conversation = state.conversations.find((candidate) => candidate.id === conversationId);
+  const meta = document.createElement("p");
+  meta.className = "change-inspection-meta";
+  meta.textContent = `From: ${conversation?.title || "Another conversation"} · ${proposal.status} · ${operations.length} file${operations.length === 1 ? "" : "s"}`;
+  const switchButton = document.createElement("button");
+  switchButton.className = "button secondary compact";
+  switchButton.type = "button";
+  switchButton.textContent = `Open "${conversation?.title || "conversation"}" to review`;
+  switchButton.addEventListener("click", () => openConversation(conversationId).catch((error) => showError(error.message)));
+  const operationsList = document.createElement("div");
+  operationsList.className = "change-inspection-operations";
+  for (const operation of [...operations].sort((a, b) => operationRank(a) - operationRank(b))) {
+    const row = document.createElement("div");
+    row.className = "change-inspection-operation";
+    const line = document.createElement("div");
+    line.className = "change-inspection-operation-line";
+    const path = document.createElement("span");
+    path.className = "change-inspection-path";
+    path.textContent = operation.path || operation.absolute_path;
+    const kind = document.createElement("span");
+    kind.className = "change-operation-kind";
+    kind.textContent = operation.operation.replaceAll("_", " ");
+    const counts = document.createElement("span");
+    counts.className = "change-inspection-counts";
+    counts.textContent = `+${operation.added_lines} −${operation.removed_lines}`;
+    const status = document.createElement("span");
+    status.className = `change-status change-status-${operation.status}`;
+    status.textContent = operation.status;
+    line.append(path, kind, counts, status);
+    row.append(line);
+    if (operation.diff && !operation.validation_error) {
+      const diffWrap = document.createElement("details");
+      diffWrap.className = "change-inspection-diff";
+      const summary = document.createElement("summary");
+      summary.textContent = "View diff";
+      const diff = document.createElement("pre");
+      diff.className = "change-diff";
+      renderDiffInto(diff, operation.diff);
+      diffWrap.append(summary, diff);
+      row.append(diffWrap);
+    }
+    if (operation.validation_error) {
+      const error = document.createElement("div");
+      error.className = "change-validation-error";
+      error.textContent = friendlyValidation(operation.validation_error);
+      row.append(error);
+    }
+    operationsList.append(row);
+  }
+  container.append(title, meta, switchButton, operationsList);
+  container.hidden = false;
+  if (elements.changeHistoryGroup && elements.changeHistoryGroup.open === false) {
+    elements.changeHistoryGroup.open = true;
+  }
+}
+
+async function onHistoryEntryClick(proposal) {
+  try {
+    const details = await jsonRequest(`/api/change-proposals/${proposal.id}`);
+    if (proposal.conversation_id !== state.conversationId) {
+      showInspection(details, proposal.conversation_id);
+    } else {
+      elements.changeHistoryInspection.replaceChildren();
+      elements.changeHistoryInspection.hidden = true;
+      showProposalDetails(details);
+    }
+  } catch (error) {
+    showError(`Could not load change history: ${error.message}`);
   }
 }
 
 function renderChangeHistory() {
+  elements.changeHistoryInspection.replaceChildren();
+  elements.changeHistoryInspection.hidden = true;
+  const titles = new Map(state.conversations.map((conversation) => [conversation.id, conversation.title]));
+  const summaries = sortInbox(state.proposalSummaries);
+  const pending = summaries.filter(isPendingSummary).length;
+  if (elements.changeHistoryPending) {
+    elements.changeHistoryPending.textContent = pending > 0
+      ? `${pending} pending review${pending === 1 ? "" : "s"}`
+      : "";
+    elements.changeHistoryPending.hidden = pending === 0;
+  }
   elements.changeHistoryList.replaceChildren();
-  if (!state.proposalSummaries.length) {
+  if (summaries.length === 0) {
     const empty = document.createElement("li");
     empty.className = "session-empty";
     empty.textContent = "No proposed changes. Changes you approve will appear here.";
     elements.changeHistoryList.append(empty);
     return;
   }
-  for (const proposal of state.proposalSummaries) {
+  for (const proposal of summaries) {
     const item = document.createElement("li");
     item.className = "change-history-entry";
+    if (isPendingSummary(proposal)) item.classList.add("is-pending");
+    const isForeign = proposal.conversation_id !== state.conversationId;
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "change-history-entry-button";
     button.textContent = proposal.title;
     button.title = proposal.title;
-    button.addEventListener("click", async () => {
-      try {
-        const details = await jsonRequest(`/api/change-proposals/${proposal.id}`);
-        state.changeProposals.set(proposal.id, details);
-        renderChangeReview();
-      } catch (error) {
-        showError(`Could not load change history: ${error.message}`);
-      }
-    });
+    button.addEventListener("click", () => onHistoryEntryClick(proposal));
     const status = document.createElement("span");
     status.className = `change-status change-status-${proposal.status}`;
     status.textContent = proposal.status;
-    item.append(button, status);
+    const meta = document.createElement("span");
+    meta.className = "change-history-conversation";
+    meta.textContent = isForeign
+      ? `From: ${titles.get(proposal.conversation_id) || "Another conversation"}`
+      : (titles.get(proposal.conversation_id) || "Current conversation");
+    item.append(button, status, meta);
     elements.changeHistoryList.append(item);
   }
 }
@@ -1167,26 +1337,85 @@ function settleProposalWaiter(proposalData) {
   waiter.resolve(proposalToolResults(proposalData));
 }
 
-function showProposalDetails(proposalData) {
-  state.changeProposals.set(proposalData.proposal.id, proposalData);
-  renderChangeReview();
-  renderChangeHistory();
-  settleProposalWaiter(proposalData);
+function proposalBelongsToActive(proposalData) {
+  const conversationId = proposalData?.proposal?.conversation_id ?? proposalData?.conversation_id;
+  return Boolean(state.conversationId) && conversationId === state.conversationId;
 }
 
-async function loadChangeHistory(conversationId = null) {
-  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : "";
-  const data = await jsonRequest(`/api/change-proposals${query}`);
-  state.proposalSummaries = data.proposals;
+function resetChangeReviewContext() {
+  state.changeProposals.clear();
+  state.recentProposalIds.clear();
+  state.activeConversationTotal = 0;
+  state.activeConversationPending = 0;
+  state.contextRevision += 1;
+}
+
+function showProposalDetails(proposalData) {
+  const belongsActive = proposalBelongsToActive(proposalData);
+  if (belongsActive) {
+    state.changeProposals.set(proposalData.proposal.id, proposalData);
+    state.recentProposalIds.add(proposalData.proposal.id);
+  }
+  settleProposalWaiter(proposalData);
+  if (belongsActive) renderChangeReview();
+}
+
+async function loadChangeInbox() {
+  const revision = state.contextRevision;
+  const data = await jsonRequest("/api/change-proposals");
+  if (state.contextRevision !== revision) return;
+  state.proposalSummaries = sortInbox(data.proposals);
   renderChangeHistory();
-  const pending = data.proposals.filter(
-    (proposal) => proposal.status === "proposed" || proposal.status === "approved",
-  );
+}
+
+async function loadChangeReview({ full = true } = {}) {
+  const conversationId = state.conversationId;
+  const revision = state.contextRevision;
+  if (!conversationId) {
+    if (state.contextRevision === revision) {
+      state.changeProposals.clear();
+      state.recentProposalIds.clear();
+      state.activeConversationTotal = 0;
+      state.activeConversationPending = 0;
+      renderChangeReview();
+    }
+    return;
+  }
+  if (full) state.recentProposalIds.clear();
+  const data = await jsonRequest(`/api/change-proposals?conversation_id=${encodeURIComponent(conversationId)}`);
+  if (state.contextRevision !== revision || state.conversationId !== conversationId) return;
+  const summaries = data.proposals;
+  const totals = summarizeProposals(summaries, conversationId);
+  state.activeConversationTotal = totals.total;
+  state.activeConversationPending = totals.pending;
+  const ids = new Set(selectDockProposalIds(summaries, conversationId, state.recentProposalIds));
   const details = await Promise.all(
-    pending.map((proposal) => jsonRequest(`/api/change-proposals/${proposal.id}`)),
+    [...ids].map((id) => jsonRequest(`/api/change-proposals/${id}`).catch(() => null)),
   );
-  for (const proposal of details) state.changeProposals.set(proposal.proposal.id, proposal);
+  if (state.contextRevision !== revision || state.conversationId !== conversationId) return;
+  state.changeProposals.clear();
+  for (const detail of details) {
+    if (!detail) continue;
+    if (detail.proposal.conversation_id !== conversationId) continue;
+    state.changeProposals.set(detail.proposal.id, detail);
+  }
   renderChangeReview();
+}
+
+async function loadChangeHistory() {
+  await loadChangeReview({ full: true });
+  await loadChangeInbox();
+}
+
+async function afterProposalAction(actionProposalId, actionConversationId) {
+  if (actionConversationId && actionConversationId !== state.conversationId) {
+    await loadChangeReview({ full: true });
+    await loadChangeInbox();
+    return;
+  }
+  if (actionProposalId) state.recentProposalIds.add(actionProposalId);
+  await loadChangeReview({ full: false });
+  await loadChangeInbox();
 }
 
 async function runChangeAction(proposalId, operationId, action, proposalData) {
@@ -1207,8 +1436,10 @@ async function runChangeAction(proposalId, operationId, action, proposalData) {
       : `/api/change-proposals/${proposalId}/operations/${operationId}/${action}`;
     const updated = await jsonRequest(url, { method: "POST" });
     showProposalDetails(updated);
-    await loadChangeHistory();
+    await afterProposalAction(updated.proposal.id, updated.proposal.conversation_id);
   } catch (error) {
+    await loadChangeReview({ full: true }).catch(() => {});
+    await loadChangeInbox().catch(() => {});
     showError(`Could not ${action === "undo" ? "undo" : "apply"} the change: ${error.message}`);
   } finally {
     state.pendingChangeActions.delete(actionKey);
@@ -1233,7 +1464,7 @@ async function proposeChangesFromModel({ calls, projectId, conversationId, signa
       }),
     });
     showProposalDetails(data);
-    loadChangeHistory().catch((error) => showError(`Could not refresh change history: ${error.message}`));
+    loadChangeInbox().catch((error) => showError(`Could not refresh change history: ${error.message}`));
     return await new Promise((resolve) => {
       const abortHandler = () => {
         state.proposalWaiters.delete(data.proposal.id);
@@ -1589,16 +1820,19 @@ async function updateConversation(conversationId, update) {
 
 async function deleteConversation(conversationId) {
   await jsonRequest(`/api/conversations/${conversationId}`, { method: "DELETE" });
-  if (state.conversationId === conversationId) {
+  const deletedActive = state.conversationId === conversationId;
+  if (deletedActive) {
     state.conversationId = null;
     state.conversation = null;
-    state.changeProposals.clear();
+    resetChangeReviewContext();
     resetConversation();
     updateConversationHeading();
     setConversationStatus(null);
   }
   await loadConversations();
-  await loadChangeHistory();
+  await loadChangeInbox();
+  if (state.conversationId) await loadChangeReview({ full: false });
+  else await loadChangeReview({ full: true });
 }
 
 async function pruneEmptyConversations(keepId) {
@@ -1646,13 +1880,14 @@ async function createConversation() {
   });
   state.conversation = data.conversation;
   state.conversationId = data.conversation.id;
-  state.changeProposals.clear();
+  resetChangeReviewContext();
   resetConversation();
   updateConversationHeading();
   setConversationStatus(null);
   await pruneEmptyConversations(state.conversationId);
   await loadConversations();
-  await loadChangeHistory();
+  await loadChangeReview({ full: true });
+  await loadChangeInbox();
 }
 
 function restoreConversationMessages(records) {
@@ -1702,7 +1937,7 @@ async function openConversation(conversationId) {
   const data = await jsonRequest(`/api/conversations/${conversationId}`);
   state.conversation = data.conversation;
   state.conversationId = data.conversation.id;
-  state.changeProposals.clear();
+  resetChangeReviewContext();
   state.messages = data.messages.map((record) => record.message);
   setProject(data.project);
   resetConversation();
@@ -1733,7 +1968,8 @@ async function openConversation(conversationId) {
       persistSelection: false,
     });
   }
-  await loadChangeHistory(data.project.available ? null : data.conversation.id);
+  await loadChangeReview({ full: true });
+  await loadChangeInbox();
   renderConversationList();
 }
 
@@ -2146,6 +2382,13 @@ elements.refreshHistory.addEventListener("click", () => {
 elements.refreshChangeHistory.addEventListener("click", () => {
   loadChangeHistory().catch((error) => showError(error.message));
 });
+elements.changeHistoryPending.addEventListener("click", () => {
+  if (elements.changeHistoryGroup && elements.changeHistoryGroup.open === false) {
+    elements.changeHistoryGroup.open = true;
+  }
+  const firstPending = elements.changeHistoryList.querySelector(".change-history-entry.is-pending");
+  if (firstPending) firstPending.scrollIntoView({ block: "nearest" });
+});
 elements.refreshCatalogue.addEventListener("click", () => {
   refreshCatalogue().catch((error) => {
     elements.catalogueStatus.textContent = `Catalogue refresh failed: ${error.message}`;
@@ -2231,8 +2474,11 @@ async function initialize() {
   } else {
     state.conversation = null;
     state.conversationId = null;
+    resetChangeReviewContext();
     resetConversation();
     updateConversationHeading();
+    await loadChangeReview({ full: true });
+    await loadChangeInbox();
   }
 
   adjustTextareaHeight(elements.messageInput);
