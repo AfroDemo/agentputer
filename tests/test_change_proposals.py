@@ -296,6 +296,58 @@ def test_validation_failures_are_shown_and_approve_all_is_unavailable(tmp_path):
     assert not (tmp_path / "outside.txt").exists()
 
 
+def test_validation_failed_operations_are_terminal_at_proposal_time(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "file.txt").write_text("before", encoding="utf-8")
+    client, _ = make_client(tmp_path)
+
+    with client:
+        project, conversation = setup_project(client, root)
+        response = propose(
+            client,
+            project,
+            conversation,
+            [
+                edit_call("call-valid", "edit_file", {"path": "file.txt", "content": "after"}),
+                edit_call("call-invalid", "create_file", {"path": "../outside.txt", "content": "unsafe"}),
+            ],
+        )
+        proposal = response.json()
+        proposal_id = proposal["proposal"]["id"]
+        operations = {operation["tool_call_id"]: operation for operation in proposal["operations"]}
+        assert proposal["proposal"]["status"] == "proposed"
+        assert operations["call-valid"]["status"] == "proposed"
+        assert operations["call-invalid"]["status"] == "failed"
+        assert operations["call-invalid"]["validation_error"]
+        assert any(
+            event["event_type"] == "validation_failed"
+            and event["actor"] == "system"
+            and event["operation_id"] == operations["call-invalid"]["id"]
+            for event in proposal["events"]
+        )
+        assert not (tmp_path / "outside.txt").exists()
+
+        applied = client.post(
+            f"/api/change-proposals/{proposal_id}/operations/{operations['call-valid']['id']}/approve",
+            headers=ORIGIN,
+        )
+        history = client.get(f"/api/change-proposals/{proposal_id}")
+        final_operations = {
+            operation["tool_call_id"]: operation for operation in history.json()["operations"]
+        }
+
+    assert response.status_code == 201
+    assert applied.status_code == 200
+    assert (root / "file.txt").read_text(encoding="utf-8") == "after"
+    assert not (tmp_path / "outside.txt").exists()
+    assert final_operations["call-invalid"]["status"] == "failed"
+    assert history.json()["proposal"]["status"] == "failed"
+    assert all(
+        operation["status"] != "proposed" for operation in history.json()["operations"]
+    )
+
+
 def test_approved_but_unapplied_operation_can_be_rejected_after_interruption(tmp_path):
     root = tmp_path / "project"
     root.mkdir()

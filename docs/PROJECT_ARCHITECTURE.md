@@ -347,7 +347,7 @@ Final: updateConversationRunStatus("idle"/"interrupted"), recordRequest(), UI up
 ### File change proposal (the core approval gate)
 - Model requests `create_file`/`edit_file`/`apply_patch`/`delete_file`
 - Frontend `POST /api/change-proposals` → backend validates each operation (`propose_change`), records failures as `validation_error`, persists proposal + operations + events
-- UI renders proposal in change-review dock; user Approves/Rejects/Undoes/Approve-all
+- UI renders proposal in a compact, collapsible change-review dock (toggle shows a one-line summary/status; operations expand on demand via nested `<details>`, diffs open on demand); user Approves/Rejects/Undoes/Approve-all/Reject-all
 - Each action → `POST /api/change-proposals/{id}/operations/{op_id}/{action}` (same-origin required)
 - Backend `apply_proposal_operations()`: transition proposed→approved, hash re-verify, atomic apply, rollback on failure, audit events
 - Undo: hash-verify current state matches applied hash before restoring original
@@ -458,7 +458,7 @@ Prioritized, small and incremental:
 **Phase 1 — Frontend foundation (complete)**
 
 1. Thinking indicator + bottom-aware scroll + rAF-throttled streaming + collapsed tool groups — implemented and committed.
-2. Collapse change-proposal cards into `<details>` groups in the review dock — implemented and committed.
+2. Replace the oversized change-review card with a compact collapsible dock (toggle + summary/status, per-operation `<details>`, diffs open on demand, bulk approve/reject) — implemented and uncommitted, pending review.
 3. Vanilla JS retained — no framework migration.
 
 **Phase 2 — Frontend features**

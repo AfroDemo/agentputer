@@ -62,6 +62,10 @@ const state = {
   proposalSummaries: [],
   proposalWaiters: new Map(),
   pendingChangeActions: new Set(),
+  changeReviewOpen: null,
+  changeReviewToggled: false,
+  expandedProposals: new Set(),
+  expandedDiffs: new Set(),
   sidebarCollapsed: false,
 };
 
@@ -114,6 +118,10 @@ const elements = {
   changeHistoryList: document.querySelector("#change-history-list"),
   changeProposalList: document.querySelector("#change-proposal-list"),
   changeReview: document.querySelector("#change-review"),
+  changeReviewToggle: document.querySelector("#change-review-toggle"),
+  changeReviewBody: document.querySelector("#change-review-body"),
+  changeReviewSummary: document.querySelector("#change-review-summary"),
+  changeReviewActions: document.querySelector("#change-review-actions"),
   changeReviewStatus: document.querySelector("#change-review-status"),
   emptyState: document.querySelector("#empty-transcript"),
   errorBanner: document.querySelector("#error-banner"),
@@ -829,145 +837,272 @@ function friendlyValidation(message) {
   return message;
 }
 
+function operationRank(operation) {
+  const isPending = (operation.status === "proposed" || operation.status === "approved") && !operation.validation_error;
+  return isPending ? 0 : 1;
+}
+
+function proposalTotals(operations) {
+  let added = 0;
+  let removed = 0;
+  for (const operation of operations) {
+    added += Number(operation.added_lines) || 0;
+    removed += Number(operation.removed_lines) || 0;
+  }
+  return { added, removed };
+}
+
 function renderChangeProposal(proposalData) {
   const { proposal, operations } = proposalData;
-  const item = document.createElement("section");
-  item.className = "change-proposal-card";
-
   const group = document.createElement("details");
   group.className = "change-proposal-group";
-  if (operations.some((o) => o.status === "proposed" || o.status === "approved")) group.open = true;
+  const isPending = operations.some(
+    (operation) => (operation.status === "proposed" || operation.status === "approved") && !operation.validation_error,
+  );
+  group.open = state.expandedProposals.has(proposal.id) || isPending;
+  if (group.open) state.expandedProposals.add(proposal.id);
+  else state.expandedProposals.delete(proposal.id);
+
   const summary = document.createElement("summary");
   summary.className = "change-proposal-summary";
   const title = document.createElement("span");
+  title.className = "change-proposal-title";
   title.textContent = proposal.title || "Proposed changes";
+  const counts = proposalTotals(operations);
+  const meta = document.createElement("span");
+  meta.className = "change-proposal-meta";
+  meta.textContent = `${operations.length} file${operations.length === 1 ? "" : "s"} · +${counts.added} −${counts.removed}`;
   const status = document.createElement("span");
   status.className = `change-status change-status-${proposal.status}`;
   status.textContent = proposal.status;
-  summary.append(title, status);
+  summary.append(title, meta, status);
   group.append(summary);
 
-  const rank = (op) => (op.status === "proposed" || op.status === "approved") && !op.validation_error ? 0 : 1;
-  for (const operation of [...operations].sort((a, b) => rank(a) - rank(b))) {
-    const section = document.createElement("section");
-    section.className = "change-operation";
-    const isPending = operation.status === "proposed" || operation.status === "approved";
-    if (!isPending) section.classList.add("change-operation-done");
-    if (operation.validation_error) section.classList.add("change-operation-blocked");
-    const operationHeading = document.createElement("div");
-    operationHeading.className = "change-operation-heading";
-    const path = document.createElement("strong");
-    path.textContent = operation.path || operation.absolute_path;
-    path.title = operation.absolute_path || operation.path;
-    const kind = document.createElement("span");
-    kind.textContent = operation.operation.replaceAll("_", " ");
-    operationHeading.append(path, kind);
-    section.append(operationHeading);
-
-    const details = document.createElement("div");
-    details.className = "change-line-count";
-    details.textContent = `+${operation.added_lines} / −${operation.removed_lines} lines · ${operation.status}`;
-    section.append(details);
-
-    if (operation.validation_error) {
-      const validation = document.createElement("div");
-      validation.className = "change-validation-error";
-      validation.textContent = friendlyValidation(operation.validation_error);
-      section.append(validation);
-    } else if (operation.diff && isPending) {
-      const diff = document.createElement("pre");
-      diff.className = "change-diff";
-      renderDiffInto(diff, operation.diff);
-      const diffWrap = document.createElement("details");
-      diffWrap.className = "change-diff-wrap";
-      const diffSummary = document.createElement("summary");
-      diffSummary.textContent = "View changes";
-      diffWrap.append(diffSummary, diff);
-      section.append(diffWrap);
-    }
-
-    if (operation.operation === "delete_file" && !operation.validation_error) {
-      const deletionSummary = document.createElement("div");
-      deletionSummary.className = "change-delete-summary";
-      deletionSummary.textContent = "This operation permanently removes this file unless it is undone.";
-      section.append(deletionSummary);
-    }
-
-    if (operation.error) {
-      const error = document.createElement("div");
-      error.className = "change-validation-error";
-      error.textContent = operation.error;
-      section.append(error);
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "change-operation-actions";
-    const actionKey = `${proposal.id}:${operation.id}`;
-    const actionPending = state.pendingChangeActions.has(actionKey) || state.pendingChangeActions.has(`${proposal.id}:all`);
-    if (operation.status === "proposed" || operation.status === "approved") {
-      if (!operation.validation_error) {
-        const approve = document.createElement("button");
-        approve.className = "button primary compact";
-        approve.type = "button";
-        approve.textContent = operation.status === "approved" ? "Retry apply" : operation.operation === "delete_file" ? "Approve deletion" : "Approve";
-        approve.disabled = actionPending;
-        approve.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "approve", proposalData));
-        actions.append(approve);
-      }
-      const reject = document.createElement("button");
-      reject.className = "button secondary compact";
-      reject.type = "button";
-      reject.textContent = "Reject";
-      reject.disabled = actionPending;
-      reject.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "reject", proposalData));
-      actions.append(reject);
-    } else if (operation.status === "applied") {
-      const undo = document.createElement("button");
-      undo.className = "button secondary compact";
-      undo.type = "button";
-      undo.textContent = "Undo";
-      undo.disabled = actionPending;
-      undo.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "undo", proposalData));
-      actions.append(undo);
-    }
-    if (actionPending) {
-      const applying = document.createElement("span");
-      applying.className = "change-action-pending";
-      applying.textContent = "Saving…";
-      actions.append(applying);
-    }
-    if (actions.childElementCount) section.append(actions);
-    item.append(section);
+  for (const operation of [...operations].sort((a, b) => operationRank(a) - operationRank(b))) {
+    group.append(renderChangeOperation(proposal, operation));
   }
-
-  const canApproveAll = operations.length > 1
-    && operations.every((operation) => operation.status === "proposed" && !operation.validation_error);
-  if (canApproveAll) {
-    const approveAll = document.createElement("button");
-    approveAll.className = "button primary compact";
-    approveAll.type = "button";
-    const actionPending = state.pendingChangeActions.has(`${proposal.id}:all`);
-    approveAll.disabled = actionPending;
-    approveAll.textContent = "Approve all changes";
-    approveAll.addEventListener("click", () => runChangeAction(proposal.id, null, "approve-all", proposalData));
-    item.prepend(approveAll);
-  }
-  group.append(item);
   return group;
+}
+
+function renderChangeOperation(proposal, operation) {
+  const row = document.createElement("div");
+  row.className = "change-operation";
+  const isPending = operation.status === "proposed" || operation.status === "approved";
+  if (!isPending) row.classList.add("change-operation-done");
+  if (operation.validation_error) row.classList.add("change-operation-blocked");
+
+  const line = document.createElement("div");
+  line.className = "change-operation-line";
+
+  const path = document.createElement("span");
+  path.className = "change-operation-path";
+  path.textContent = operation.path || operation.absolute_path;
+  path.title = operation.absolute_path || operation.path;
+
+  const kind = document.createElement("span");
+  kind.className = "change-operation-kind";
+  kind.textContent = operation.operation.replaceAll("_", " ");
+
+  const counts = document.createElement("span");
+  counts.className = "change-operation-counts";
+  counts.textContent = `+${operation.added_lines} −${operation.removed_lines}`;
+
+  const status = document.createElement("span");
+  status.className = `change-status change-status-${operation.status}`;
+  status.textContent = operation.status;
+
+  line.append(path, kind, counts, status);
+
+  const details = document.createElement("details");
+  details.className = "change-operation-details";
+  const diffKey = `${proposal.id}:${operation.id}`;
+  details.open = state.expandedDiffs.has(diffKey);
+  details.addEventListener("toggle", () => {
+    if (details.open) state.expandedDiffs.add(diffKey);
+    else state.expandedDiffs.delete(diffKey);
+  });
+
+  if (operation.validation_error) {
+    const validation = document.createElement("div");
+    validation.className = "change-validation-error";
+    validation.textContent = friendlyValidation(operation.validation_error);
+    details.append(validation);
+  } else if (operation.diff) {
+    const diffWrap = document.createElement("details");
+    diffWrap.className = "change-diff-wrap";
+    const diffSummary = document.createElement("summary");
+    diffSummary.textContent = "View diff";
+    const diff = document.createElement("pre");
+    diff.className = "change-diff";
+    renderDiffInto(diff, operation.diff);
+    diffWrap.append(diffSummary, diff);
+    details.append(diffWrap);
+  }
+  if (operation.operation === "delete_file" && !operation.validation_error) {
+    const deletionSummary = document.createElement("div");
+    deletionSummary.className = "change-delete-summary";
+    deletionSummary.textContent = "This operation permanently removes this file unless it is undone.";
+    details.append(deletionSummary);
+  }
+  if (operation.error) {
+    const error = document.createElement("div");
+    error.className = "change-validation-error";
+    error.textContent = operation.error;
+    details.append(error);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "change-operation-actions";
+  const actionKey = `${proposal.id}:${operation.id}`;
+  const actionPending = state.pendingChangeActions.has(actionKey) || state.pendingChangeActions.has("all");
+  const proposalData = { proposal, operations: proposal.operations };
+  if (isPending && !operation.validation_error) {
+    const approve = document.createElement("button");
+    approve.className = "button primary compact";
+    approve.type = "button";
+    approve.textContent = operation.status === "approved" ? "Retry apply" : operation.operation === "delete_file" ? "Approve deletion" : "Approve";
+    approve.disabled = actionPending;
+    approve.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "approve", proposalData));
+    actions.append(approve);
+    const reject = document.createElement("button");
+    reject.className = "button secondary compact";
+    reject.type = "button";
+    reject.textContent = "Reject";
+    reject.disabled = actionPending;
+    reject.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "reject", proposalData));
+    actions.append(reject);
+  } else if (operation.status === "applied") {
+    const undo = document.createElement("button");
+    undo.className = "button secondary compact";
+    undo.type = "button";
+    undo.textContent = "Undo";
+    undo.disabled = actionPending;
+    undo.addEventListener("click", () => runChangeAction(proposal.id, operation.id, "undo", proposalData));
+    actions.append(undo);
+  }
+  if (actionPending) {
+    const applying = document.createElement("span");
+    applying.className = "change-action-pending";
+    applying.textContent = "Saving…";
+    actions.append(applying);
+  }
+  if (actions.childElementCount) row.append(actions);
+
+  row.append(line, details);
+  return row;
 }
 
 function renderChangeReview() {
   elements.changeProposalList.replaceChildren();
+  elements.changeReviewActions.replaceChildren();
   let anyPending = false;
+  let anyApprovable = false;
+  let fileCount = 0;
+  let totalAdded = 0;
+  let totalRemoved = 0;
   for (const proposal of state.changeProposals.values()) {
     elements.changeProposalList.append(renderChangeProposal(proposal));
+    const allProposed = proposal.operations.length > 0
+      && proposal.operations.every((operation) => operation.status === "proposed" && !operation.validation_error);
+    if (allProposed) anyApprovable = true;
     for (const operation of proposal.operations) {
+      fileCount += 1;
+      totalAdded += Number(operation.added_lines) || 0;
+      totalRemoved += Number(operation.removed_lines) || 0;
       if (operation.status === "proposed" || operation.status === "approved") anyPending = true;
     }
   }
-  elements.changeReview.hidden = state.changeProposals.size === 0;
-  elements.changeReviewStatus.textContent = anyPending ? "Awaiting your review" : "";
+  const hasProposals = state.changeProposals.size > 0;
+  elements.changeReview.hidden = !hasProposals;
+
+  if (!hasProposals) {
+    elements.changeReviewStatus.textContent = "";
+    elements.changeReviewSummary.textContent = "";
+    elements.changeReviewToggle.setAttribute("aria-expanded", "false");
+    elements.changeReviewBody.hidden = true;
+    return;
+  }
+
+  elements.changeReviewSummary.textContent = `${fileCount} file${fileCount === 1 ? "" : "s"} changed · +${totalAdded} −${totalRemoved}`;
+  elements.changeReviewStatus.textContent = anyPending ? "Awaiting your review" : "All handled";
+
+  const shouldOpen = !state.changeReviewToggled ? anyPending : state.changeReviewOpen;
+  state.changeReviewOpen = shouldOpen;
+  elements.changeReviewToggle.setAttribute("aria-expanded", String(shouldOpen));
+  elements.changeReviewBody.hidden = !shouldOpen;
+
+  renderChangeReviewActions(anyPending && anyApprovable);
   scrollIfAtBottom();
+}
+
+function renderChangeReviewActions(anyPendingAndApprovable) {
+  elements.changeReviewActions.replaceChildren();
+  if (!anyPendingAndApprovable) return;
+  const hasPending = [...state.changeProposals.values()].some((proposal) =>
+    proposal.operations.some((operation) => operation.status === "proposed" && !operation.validation_error),
+  );
+  const busy = state.pendingChangeActions.has("all");
+  const rejectAll = document.createElement("button");
+  rejectAll.className = "button secondary compact";
+  rejectAll.type = "button";
+  rejectAll.disabled = !hasPending || busy;
+  rejectAll.textContent = "Reject all";
+  rejectAll.addEventListener("click", () => rejectAllChanges());
+  const approveAll = document.createElement("button");
+  approveAll.className = "button primary compact";
+  approveAll.type = "button";
+  approveAll.disabled = !anyPendingAndApprovable || busy;
+  approveAll.textContent = "Approve all";
+  approveAll.addEventListener("click", () => approveAllChanges());
+  elements.changeReviewActions.append(rejectAll, approveAll);
+}
+
+async function approveAllChanges() {
+  if (state.pendingChangeActions.has("all")) return;
+  if (!window.confirm("Apply every validated operation in all proposals?")) return;
+  state.pendingChangeActions.add("all");
+  renderChangeReview();
+  try {
+    for (const proposal of [...state.changeProposals.values()]) {
+      const allProposed = proposal.operations.length > 0
+        && proposal.operations.every((operation) => operation.status === "proposed" && !operation.validation_error);
+      if (!allProposed) continue;
+      const updated = await jsonRequest(`/api/change-proposals/${proposal.id}/approve`, { method: "POST" });
+      showProposalDetails(updated);
+    }
+  } catch (error) {
+    showError(`Could not apply all changes: ${error.message}`);
+  } finally {
+    state.pendingChangeActions.delete("all");
+    renderChangeReview();
+  }
+}
+
+async function rejectAllChanges() {
+  if (state.pendingChangeActions.has("all")) return;
+  if (!window.confirm("Reject all proposed changes?")) return;
+  state.pendingChangeActions.add("all");
+  renderChangeReview();
+  try {
+    for (const id of [...state.changeProposals.keys()]) {
+      const fresh = await jsonRequest(`/api/change-proposals/${id}`);
+      showProposalDetails(fresh);
+      for (const operation of fresh.operations) {
+        if (operation.status !== "proposed") continue;
+        try {
+          const updated = await jsonRequest(`/api/change-proposals/${id}/operations/${operation.id}/reject`, { method: "POST" });
+          showProposalDetails(updated);
+        } catch (error) {
+          showError(`Could not reject ${operation.path}: ${error.message}`);
+        }
+      }
+    }
+  } catch (error) {
+    showError(`Could not reject changes: ${error.message}`);
+  } finally {
+    state.pendingChangeActions.delete("all");
+    renderChangeReview();
+  }
 }
 
 function renderChangeHistory() {
@@ -2041,6 +2176,12 @@ elements.historyToggle.addEventListener("click", () => {
   const show = !expanded;
   elements.historyToggle.setAttribute("aria-expanded", String(show));
   panel.classList.toggle("hidden", !show);
+});
+elements.changeReviewToggle.addEventListener("click", () => {
+  state.changeReviewToggled = true;
+  state.changeReviewOpen = !state.changeReviewOpen;
+  elements.changeReviewToggle.setAttribute("aria-expanded", String(state.changeReviewOpen));
+  elements.changeReviewBody.hidden = !state.changeReviewOpen;
 });
 document.addEventListener("click", (event) => {
   if (!elements.modelPopover || elements.modelPopover.hidden) return;
