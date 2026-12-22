@@ -422,14 +422,14 @@ Verified from source and tests:
 ## 14. Existing Problems and Technical Debt
 
 ### Frontend
-| # | Problem | Location | Why it matters | Layer |
-|---|---------|----------|----------------|-------|
-| F1 | `restoreConversationMessages` relied on per-message `scrollIfAtBottom()` during rebuild; long conversations could reopen scrolled to top | `app.js` | Poor UX on conversation reopen | Frontend |
-| F2 | Tool rows rendered as flat permanent `.tool-row` elements directly in transcript; multi-round tool loops create noisy walls of rows | `app.js` | Visual noise during agent thinking | Frontend |
-| F3 | No "thinking" indicator before first stream chunk; dead air on tool-heavy turns | `app.js` | Perceived freeze | Frontend |
-| F4 | Forced `scrollTop = scrollHeight` on every update fights users who scrolled up to read | `app.js` | "Fighting the user" feel | Frontend |
-| F5 | Change-proposal cards render as full un-collapsed blocks; multi-file edits are noisy | `app.js` + `styles.css` | Visual noise on multi-file edits | Frontend |
-| F6 | No bundler/build step; ES modules loaded directly — fine for now but limits future optimization | N/A | Acceptable for local tool | Frontend |
+| # | Problem | Location | Why it matters | Layer | Status |
+|---|---------|----------|----------------|-------|--------|
+| F1 | `restoreConversationMessages` could reopen long conversations scrolled to top | `app.js` | Poor UX on conversation reopen | Frontend | Resolved (unconditional scroll-to-bottom after rebuild) |
+| F2 | Tool rows rendered as flat permanent `.tool-row` elements directly in transcript; multi-round tool loops create noisy walls of rows | `app.js` | Visual noise during agent thinking | Frontend | Resolved (collapsible `<details class="tool-group">` strips) |
+| F3 | No "thinking" indicator before first stream chunk; dead air on tool-heavy turns | `app.js` | Perceived freeze | Frontend | Resolved (`status-line status-line-thinking` pulse indicator) |
+| F4 | Forced `scrollTop = scrollHeight` on every update fights users who scrolled up to read | `app.js` | "Fighting the user" feel | Frontend | Resolved (`scrollIfAtBottom()` respects user scroll position) |
+| F5 | Change-proposal cards render as full un-collapsed blocks; multi-file edits are noisy | `app.js` + `styles.css` | Visual noise on multi-file edits | Frontend | Resolved (`<details class="change-proposal-group">` collapsible strips) |
+| F6 | No bundler/build step; ES modules loaded directly — fine for now but limits future optimization | N/A | Acceptable for local tool | Frontend | Open |
 
 ### Backend
 | # | Problem | Location | Why it matters | Layer |
@@ -451,11 +451,11 @@ Verified from source and tests:
 ## 15. Frontend Improvement Recommendations
 
 Prioritized, small and incremental:
+**Phase 1 — Frontend foundation (complete)**
 
-**Phase 1 — Frontend foundation (already largely done; polish remaining)**
-1. Complete the thinking indicator + bottom-aware scroll + rAF-throttled streaming + collapsed tool groups (design sketched; partially applied in recent commits).
-2. Collapse change-proposal cards into `<details>` groups in the review dock (multi-file edit noise).
-3. Keep vanilla JS — no framework migration.
+1. Thinking indicator + bottom-aware scroll + rAF-throttled streaming + collapsed tool groups — implemented and committed.
+2. Collapse change-proposal cards into `<details>` groups in the review dock — implemented and committed.
+3. Vanilla JS retained — no framework migration.
 
 **Phase 2 — Frontend features**
 1. Dark mode (deferred per phase-1 plan).
@@ -505,7 +505,7 @@ Prioritized, small and incremental:
 
 | Phase | Focus | Key activities |
 |-------|-------|---------------|
-| **Phase 1** (current) | Frontend foundation | Finish thinking indicator, bottom-aware scroll, rAF streaming, collapsed tool groups; collapse change-proposal groups; polish UX |
+| **Phase 1** (complete) | Frontend foundation | Thinking indicator, bottom-aware scroll, rAF streaming, collapsed tool groups; collapsed change-proposal groups; polished UX |
 | **Phase 2** | Frontend features | Dark mode, contextual history, model metadata popover, improved empty states |
 | **Phase 3** | Frontend integration | Integration tests for approval/tool contract; error-recovery verification |
 | **Phase 4** | Backend | APIRouter organization, execution-isolation broker (Phase 5 plan) if command execution is ever added |
