@@ -1328,6 +1328,32 @@ async function deleteConversation(conversationId) {
   await loadChangeHistory();
 }
 
+async function pruneEmptyConversations(keepId) {
+  const candidates = state.conversations.filter(
+    (conversation) => conversation.id !== keepId && conversation.title === "New conversation",
+  );
+  if (candidates.length === 0) return;
+  const emptyIds = (
+    await Promise.all(
+      candidates.map(async (conversation) => {
+        try {
+          const data = await jsonRequest(`/api/conversations/${conversation.id}`);
+          return Array.isArray(data.messages) && data.messages.length === 0 ? conversation.id : null;
+        } catch {
+          return null;
+        }
+      }),
+    )
+  ).filter(Boolean);
+  for (const id of emptyIds) {
+    try {
+      await deleteConversation(id);
+    } catch {
+      continue;
+    }
+  }
+}
+
 async function createConversation() {
   if (!state.project?.available) {
     showError("Select an available project before creating a session.");
@@ -1351,6 +1377,7 @@ async function createConversation() {
   resetConversation();
   updateConversationHeading();
   setConversationStatus(null);
+  await pruneEmptyConversations(state.conversationId);
   await loadConversations();
   await loadChangeHistory();
 }
@@ -1947,3 +1974,4 @@ initialize().catch((error) => {
   showError(error.message);
   if (elements.statusDotBackend) elements.statusDotBackend.className = "status-dot error";
 });
+
