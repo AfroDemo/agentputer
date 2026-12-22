@@ -210,9 +210,13 @@ body.show-history .history-panel { display: flex; flex-direction: column; width:
 /* Messages: user = quoted block, assistant = plain text */
 .message { position: relative; width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
 .message-user { padding: 10px 14px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); }
-.message-assistant { padding: 0 2px; }
+.message-assistant { display: flex; flex-direction: column; padding: 0 2px; }
 .message-assistant .message-label { display: none; }
-.message-assistant .button { position: absolute; top: -4px; right: 0; opacity: 0; }
+.message-assistant .message-content { order: 1; }
+.message-assistant .button {
+  order: 2; position: static; align-self: flex-start;
+  margin-top: 4px; padding: 0 6px; min-height: 22px; font-size: 11.5px; opacity: 0;
+}
 .message-assistant:hover .button, .message-assistant .button:focus-visible { opacity: 1; }
 .message-content { display: block; margin: 0; }
 
@@ -237,7 +241,7 @@ body.show-history .history-panel { display: flex; flex-direction: column; width:
 
 /* ---------- Approval dock (sits right above the composer) ---------- */
 .change-review-inline {
-  width: min(var(--column), calc(100% - 32px)); margin: 0 auto 10px; max-height: 46vh;
+  width: min(var(--column), calc(100% - 32px)); margin: 0 auto 10px; max-height: 34vh;
   display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid var(--warn); border-radius: var(--radius); background: var(--surface);
 }
@@ -264,7 +268,7 @@ body.show-history .history-panel { display: flex; flex-direction: column; width:
 .change-validation-error, .change-delete-summary { margin: 4px 0; font-size: 12px; color: var(--danger); }
 .change-operation-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .change-action-pending { align-self: center; font-size: 12px; color: var(--muted); }
-.change-proposal-card > .button { margin: 0 12px 10px; }
+.change-proposal-card > .button { margin: 8px 12px 0; }
 details > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .change-status { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; text-transform: capitalize; }
 .change-status.applied, .change-status.rolled_back { background: var(--accent-soft); color: var(--accent); }
@@ -306,3 +310,32 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
   .composer-toolbar { flex-wrap: wrap; }
   .inline-model-picker input { display: none; }
 }
+
+/* Review dock: compact by default, diffs open on demand */
+.change-review-inline { max-height: 34vh; }
+.change-diff-wrap > summary { padding: 2px 0; }
+.change-diff-wrap[open] > summary { margin-bottom: 4px; }
+.change-proposal-card > .button { margin: 8px 12px 0; }
+
+/* Assistant message: text first, copy button underneath */
+.message-assistant { display: flex; flex-direction: column; }
+.message-assistant .message-content { order: 1; }
+.message-assistant .button {
+  order: 2; position: static; align-self: flex-start;
+  margin-top: 4px; padding: 0 6px; min-height: 22px; font-size: 11.5px; opacity: 0;
+}
+.message-assistant:hover .button, .message-assistant .button:focus-visible { opacity: 1; }
+
+/* Always-visible activity bar */
+.activity {
+  width: min(var(--column), calc(100% - 32px)); margin: 0 auto 8px;
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface-2); font-size: 13px;
+}
+.activity-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; flex-shrink: 0; }
+.activity.waiting { border-color: var(--warn); background: var(--warn-soft); }
+.activity.waiting .activity-dot { background: var(--warn); }
+#activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-time { margin-left: auto; font: 11px var(--font-mono); color: var(--subtle); }
+.composer.busy { border-color: var(--accent); }

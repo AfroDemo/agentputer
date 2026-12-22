@@ -49,6 +49,33 @@ const TOOL_LABELS = {
   create_file: "Create", edit_file: "Edit", apply_patch: "Edit", delete_file: "Delete",
 };
 
+const REVIEW_TOOLS = new Set(["create_file", "edit_file", "apply_patch", "delete_file"]);
+let activityTimer = null;
+let activityStart = 0;
+
+function setActivity(text, { waiting = false } = {}) {
+  const bar = document.querySelector("#activity");
+  if (!bar) return;
+  if (!text) {
+    bar.hidden = true;
+    clearInterval(activityTimer);
+    activityTimer = null;
+    return;
+  }
+  bar.hidden = false;
+  bar.classList.toggle("waiting", waiting);
+  document.querySelector("#activity-text").textContent = text;
+  if (!activityTimer) {
+    activityStart = Date.now();
+    const tick = () => {
+      document.querySelector("#activity-time").textContent =
+        `${Math.floor((Date.now() - activityStart) / 1000)}s · Esc to stop`;
+    };
+    tick();
+    activityTimer = setInterval(tick, 1000);
+  }
+}
+
 const elements = {
   authButton: document.querySelector("#auth-button"),
   authStatus: document.querySelector("#status-auth"),
@@ -146,6 +173,7 @@ function toggleSidebar() {
 function updateControls() {
   const signedIn = Boolean(window.puter?.auth?.isSignedIn?.());
   const busy = state.controller !== null;
+  elements.chatForm.classList.toggle("busy", busy);
   const hasProject = Boolean(state.project?.available);
   const hasSelectedModel = Boolean(elements.modelSelect.value);
   elements.messageInput.placeholder = !signedIn
@@ -678,6 +706,18 @@ function updateToolActivity(activity) {
       }
     }
   }
+  if (state.controller) {
+    if (activity.status === "running") {
+      if (REVIEW_TOOLS.has(activity.name)) {
+        setActivity("Waiting for your review — approve or reject the changes below", { waiting: true });
+      } else {
+        const label = TOOL_LABELS[activity.name] || activity.name;
+        setActivity(`${label} ${pathEl.textContent}…`.replace(/\s+/g, " "));
+      }
+    } else {
+      setActivity("Thinking…");
+    }
+  }
   scrollIfAtBottom();
 }
 
@@ -739,29 +779,15 @@ function renderChangeProposal(proposalData) {
       const diff = document.createElement("pre");
       diff.className = "change-diff";
       renderDiffInto(diff, operation.diff);
-      section.append(diff);
+      const diffWrap = document.createElement("details");
+      diffWrap.className = "change-diff-wrap";
+      const diffSummary = document.createElement("summary");
+      diffSummary.textContent = "View changes";
+      diffWrap.append(diffSummary, diff);
+      section.append(diffWrap);
     }
 
-    if (operation.original_content !== null && operation.original_content !== undefined) {
-      const originalDetails = document.createElement("details");
-      const summary = document.createElement("summary");
-      summary.textContent = operation.operation === "delete_file" ? "File contents to be deleted" : "Original contents";
-      const original = document.createElement("pre");
-      original.className = "change-content-preview";
-      original.textContent = operation.original_content;
-      originalDetails.append(summary, original);
-      section.append(originalDetails);
-    }
-    if (operation.proposed_content !== null && operation.proposed_content !== undefined) {
-      const proposedDetails = document.createElement("details");
-      const summary = document.createElement("summary");
-      summary.textContent = "Proposed contents";
-      const proposed = document.createElement("pre");
-      proposed.className = "change-content-preview";
-      proposed.textContent = operation.proposed_content;
-      proposedDetails.append(summary, proposed);
-      section.append(proposedDetails);
-    } else if (operation.operation === "delete_file" && !operation.validation_error) {
+    if (operation.operation === "delete_file" && !operation.validation_error) {
       const deletionSummary = document.createElement("div");
       deletionSummary.className = "change-delete-summary";
       deletionSummary.textContent = "This operation permanently removes this file unless it is undone.";
@@ -825,7 +851,7 @@ function renderChangeProposal(proposalData) {
     approveAll.disabled = actionPending;
     approveAll.textContent = "Approve all changes";
     approveAll.addEventListener("click", () => runChangeAction(proposal.id, null, "approve-all", proposalData));
-    item.append(approveAll);
+    item.prepend(approveAll);
   }
   group.append(item);
   return group;
@@ -1572,6 +1598,7 @@ async function sendMessage(event) {
   elements.transcript.append(thinking);
   scrollIfAtBottom();
   updateControls();
+  setActivity("Thinking…");
 
   let responseText = "";
   let streamer = null;
@@ -1590,6 +1617,7 @@ async function sendMessage(event) {
       signal: controller.signal,
       onProposal: proposeChangesFromModel,
       onText: (chunk) => {
+        setActivity("Writing the answer…");
         thinking.remove();
         if (!streamer) streamer = createTextStreamer(assistantContent);
         responseText += chunk;
@@ -1649,6 +1677,7 @@ async function sendMessage(event) {
       showError(`Could not update conversation status: ${error.message}`);
     }
     state.controller = null;
+    setActivity(null);
     updateControls();
     if (finalStatus === "interrupted") {
       try {
@@ -1688,12 +1717,13 @@ async function recordRequest(entry) {
 
 function adjustTextareaHeight(textarea) {
   textarea.style.height = "auto";
+  const style = getComputedStyle(textarea);
+  const fontSize = parseFloat(style.fontSize) || 14;
+  const lineHeight = parseFloat(style.lineHeight) || fontSize * 1.5; // already in px
+  const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
   const maxRows = Number(textarea.dataset.maxRows || 8);
-  const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 1.5;
-  const fontSize = parseFloat(getComputedStyle(textarea).fontSize) || 13.5;
-  const padding = parseFloat(getComputedStyle(textarea).paddingTop || 0) + parseFloat(getComputedStyle(textarea).paddingBottom || 0);
-  const lines = Math.min(Math.ceil((textarea.scrollHeight - padding) / (fontSize * lineHeight)), maxRows);
-  textarea.style.height = `${Math.max(fontSize * lineHeight * lines + padding, 34)}px`;
+  const max = lineHeight * maxRows + padding;
+  textarea.style.height = `${Math.min(Math.max(textarea.scrollHeight, lineHeight + padding), max)}px`;
 }
 
 function handleComposerKeydown(event) {
@@ -1848,6 +1878,8 @@ async function initialize() {
     resetConversation();
     updateConversationHeading();
   }
+
+  adjustTextareaHeight(elements.messageInput);
 }
 
 async function checkBackend() {
