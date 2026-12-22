@@ -347,10 +347,11 @@ Final: updateConversationRunStatus("idle"/"interrupted"), recordRequest(), UI up
 ### File change proposal (the core approval gate)
 - Model requests `create_file`/`edit_file`/`apply_patch`/`delete_file`
 - Frontend `POST /api/change-proposals` → backend validates each operation (`propose_change`), records failures as `validation_error`, persists proposal + operations + events
-- UI renders proposal in change-review dock; user Approves/Rejects/Undoes/Approve-all
+- UI renders proposal in a compact, collapsible change-review dock (toggle shows a one-line summary/status; operations expand on demand via nested `<details>`, diffs open on demand); user Approves/Rejects/Undoes/Approve-all/Reject-all
 - Each action → `POST /api/change-proposals/{id}/operations/{op_id}/{action}` (same-origin required)
 - Backend `apply_proposal_operations()`: transition proposed→approved, hash re-verify, atomic apply, rollback on failure, audit events
 - Undo: hash-verify current state matches applied hash before restoring original
+- **Conversation scoping (isolation):** the change-review dock is scoped to the active conversation — `loadChangeReview(conversationId)` calls `GET /api/change-proposals?conversation_id=<id>` and renders only that conversation's proposals; switching/creating a conversation resets the dock (`resetChangeReviewContext`), so a new conversation never shows another conversation's pending dock items. Pending proposals from other conversations remain accessible via a project-wide change-history inbox (`loadChangeInbox`, `GET /api/change-proposals` with no `conversation_id`), which lists pending-first with per-conversation labels and a pending count; clicking a proposal from a non-active conversation opens a read-only inspection panel with a "Switch to …" action instead of mutating the dock. Pure selection/staleness logic lives in `app/static/change-review-isolation.mjs` and is covered by `tests/change-review-isolation.test.mjs`; API-level scoping is covered by `tests/test_change_proposal_isolation.py`. Dock visibility is automatic plus per-conversation manual: the dock stays collapsed when there is no pending work, auto-opens when pending work arrives, collapses again when all pending work resolves, and stores manual Hide/Show per conversation (`changeReviewManual`). A manual hide reopens only when a pending operation ID not present in the hide snapshot arrives (`resolveDockVisibility`, `pendingOperationIds`).
 
 ### Request history
 - `POST /api/requests` records metadata only (no prompt/response content); `GET /api/requests` lists last 30
@@ -366,8 +367,12 @@ app.js (single controller, module-level state)
 ├── updateToolActivity(activity) — tool rows inside collapsible tool-group <details>
 ├── createTextStreamer(contentEl) — rAF-throttled text streaming
 ├── renderChangeProposal(proposalData) — change-proposal-group <details> with operations
-├── renderChangeReview() — re-renders change-proposal-list
-├── renderChangeHistory() — sidebar change-history-list
+├── renderChangeReview() — re-renders the conversation-scoped dock and resolves auto/manual visibility
+├── renderChangeHistory() — re-renders the project-wide inbox (change-history-list)
+├── loadChangeReview(conversationId) — fetch conversation-scoped proposals, reset/recent guards, stale-response discard
+├── loadChangeInbox() — fetch project-wide summaries (no conversation_id), update pending badge and inbox
+├── onHistoryEntryClick() / showInspection() — inbox click: dock for active conversation, read-only panel otherwise
+├── resetChangeReviewContext() — clear dock + recent ids on conversation switch/create
 ├── proposeChangesFromModel() — POST /api/change-proposals, waits on proposal waiter
 ├── runChangeAction() — POST approve/reject/undo, re-renders review
 ├── sendMessage() — orchestrates a full agent turn
@@ -381,7 +386,7 @@ app.js (single controller, module-level state)
 └── initialize() — startup wiring
 ```
 
-`agent.mjs` and `catalogue.mjs` are imported ES modules with no shared mutable state with `app.js` beyond function arguments/callbacks.
+`agent.mjs` and `catalogue.mjs` are imported ES modules with no shared mutable state with `app.js` beyond function arguments/callbacks. `change-review-isolation.mjs` is a DOM-free helper module (imported by `app.js`, unit-tested under `node --test`) providing conversation-scoped dock selection, stale-response guards, inbox grouping/sorting, pending summarization, and dock visibility resolution (`resolveDockVisibility`) with pending-operation-ID snapshots so a manual hide reopens only on genuinely new pending work.
 
 ## 12. Data Models and Relationships
 
@@ -394,6 +399,12 @@ app.js (single controller, module-level state)
 | `proposalWaiters` | Map<id, {resolve, signal, abortHandler}> | Blocks agent loop until user decision |
 | `pendingChangeActions` | Set<"proposalId:opId" \| "proposalId:all"> | Debounce duplicate apply clicks |
 | `progressPending` | {conversationId, id, message, revision, ...} | Throttled partial-message persistence |
+| `proposalSummaries` | Array<summary> | Project-wide inbox summaries (no conversation scoping; dock uses `changeProposals`) |
+| `contextRevision` | number | Monotonic guard; dock/inbox responses for a superseded conversation are discarded |
+| `recentProposalIds` | Set<id> | Proposals acted on in the active conversation that must stay visible after a refetch drops them |
+| `changeReviewOpen` | boolean | Effective dock visibility for the active conversation (derived from pending work + manual preference) |
+| `changeReviewManual` | Map<conversationId, { open, pendingIds }> | Per-conversation manual visibility; absent = auto. `pendingIds` is the hide snapshot used to reopen only on genuinely new pending work |
+| `expandedProposals` / `expandedDiffs` | Set<id> | Session-only `<details>` expansion state |
 
 ### Backend Pydantic models (main.py)
 - `RequestLog`, `ProjectSelection`, `ProjectSearch`, `ToolExecution`, `ConversationCreate`, `ConversationUpdate`, `ConversationMessageWrite`, `ConversationStatusUpdate`, `EditToolCall`, `ChangeProposalCreate`
@@ -458,7 +469,7 @@ Prioritized, small and incremental:
 **Phase 1 — Frontend foundation (complete)**
 
 1. Thinking indicator + bottom-aware scroll + rAF-throttled streaming + collapsed tool groups — implemented and committed.
-2. Collapse change-proposal cards into `<details>` groups in the review dock — implemented and committed.
+2. Replace the oversized change-review card with a compact collapsible dock (toggle + summary/status, per-operation `<details>`, diffs open on demand, bulk approve/reject) — implemented and uncommitted, pending review.
 3. Vanilla JS retained — no framework migration.
 
 **Phase 2 — Frontend features**
@@ -471,6 +482,7 @@ Prioritized, small and incremental:
 1. Add integration tests exercising `app.js` → backend `/api/*` contract (approval flow, tool execution).
 2. Verify error-recovery path: failed action handler should reload persisted proposal (noted gap in phase-4 audit).
 3. Confirm `runChangeAction` error handler reloads persisted proposal after HTTP 409.
+4. Cross-conversation dock isolation: API-level scoping tests (`tests/test_change_proposal_isolation.py`) and helper/staleness tests (`tests/change-review-isolation.test.mjs`) added. A full DOM/E2E harness (jsdom/playwright) remains out of scope, so browser-only refresh/concurrent-switch scenarios still need manual verification.
 
 ## 16. Backend Improvement Recommendations
 
@@ -531,9 +543,12 @@ Roadmap rule: frontend before backend; no backend changes during frontend phases
 | `app/static/agent.mjs` | `runAgentTurn`: bounded Puter.js tool-calling loop (6 rounds × 8 calls), streaming text, tool-result injection, proposal gating |
 | `app/static/catalogue.mjs` | Puter.js provider/model discovery with per-provider caching, filtering, localStorage selection persistence, theme cycle (`THEME_CYCLE`/`nextTheme`), `modelMetadataRows` |
 | `app/static/styles.css` | All visual design: tokens, layout, messages, tool rows, change proposals, composer, sidebar |
+| `app/static/change-review-isolation.mjs` | DOM-free helpers: conversation-scoped dock selection, stale-response guards, inbox grouping/sorting, pending summarization, and dock visibility resolution with pending-ID snapshots |
 | `tests/test_app.py` | Backend: health, requests, project picker, validation |
 | `tests/test_conversations.py` | Backend: conversations, messages, status recovery |
 | `tests/test_change_proposals.py` | Backend: change proposal lifecycle, approval, undo, rollback |
+| `tests/test_change_proposal_isolation.py` | Backend: cross-conversation scoping, project isolation, approval/reject scoping, persistence (API level) |
+| `tests/change-review-isolation.test.mjs` | Frontend: dock selection, stale-switch guard, inbox grouping/sort (node:test) |
 | `tests/test_filesystem.py` | Backend: tool endpoints, exclusions, confinement, limits |
 | `tests/test_file_changes.py` | Backend: `ProjectFilesystem` propose/apply/undo/rollback |
 | `tests/agent.test.mjs` | Frontend: `runAgentTurn` with mocked Puter stream |
@@ -553,4 +568,4 @@ Roadmap rule: frontend before backend; no backend changes during frontend phases
 
 ---
 
-**End of document.** This is an investigation-and-documentation deliverable only. No source code was modified in producing it. No implementation work has begun. The architecture above is the verified baseline against which any frontend (Phase 1–3) or backend (Phase 4) improvements should be measured.
+**End of document.** This is the verified baseline architecture. Subsequent frontend work — the collapsible dock redesign (`CHANGE_REVIEW_REDESIGN.md`) and cross-conversation dock isolation (`CHANGE_REVIEW_ISOLATION.md`) — is documented in their own reports; §10/§11/§12/§20 here were updated to reflect the conversation-scoped dock, project-wide inbox, and new helper/test modules. No backend or database migration was introduced for either change.
