@@ -803,6 +803,7 @@ def create_change_proposal(
         for sequence, operation in enumerate(operations, 1):
             operation_id = str(uuid4())
             operation_ids.append(operation_id)
+            status = "failed" if operation.get("validation_error") else "proposed"
             connection.execute(
                 """
                 INSERT INTO change_operations (
@@ -810,7 +811,7 @@ def create_change_proposal(
                     status, validation_error, original_content, proposed_content, original_hash,
                     proposed_hash, original_mode, original_mtime_ns, applied_hash,
                     created_directories_json, diff, added_lines, removed_lines
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     operation_id,
@@ -820,6 +821,7 @@ def create_change_proposal(
                     operation["operation"],
                     operation["path"],
                     operation["absolute_path"],
+                    status,
                     operation.get("validation_error"),
                     operation.get("original_content"),
                     operation.get("proposed_content"),
@@ -846,6 +848,20 @@ def create_change_proposal(
                     "validation_error": operation.get("validation_error"),
                 },
             )
+            if operation.get("validation_error"):
+                _record_change_event(
+                    connection,
+                    proposal_id,
+                    operation_id,
+                    "validation_failed",
+                    "system",
+                    {
+                        "operation": operation["operation"],
+                        "path": operation["path"],
+                        "validation_error": operation.get("validation_error"),
+                    },
+                )
+        _refresh_change_proposal_status(connection, proposal_id)
     result = get_change_proposal(path, proposal_id)
     if result is None:
         raise RuntimeError("The newly created change proposal could not be retrieved.")
