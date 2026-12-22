@@ -1915,6 +1915,7 @@ async function initialize() {
   checkPuter();
   await loadProviders();
   const [conversations] = await Promise.all([loadConversations(), loadHistory()]);
+  await pruneEmptyConversations(conversations.active_conversation_id || state.conversationId);
   if (conversations.active_conversation_id) {
     await openConversation(conversations.active_conversation_id);
   } else {
@@ -1974,4 +1975,3 @@ initialize().catch((error) => {
   showError(error.message);
   if (elements.statusDotBackend) elements.statusDotBackend.className = "status-dot error";
 });
-

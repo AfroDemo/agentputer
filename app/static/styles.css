@@ -241,19 +241,23 @@ body.show-history .history-panel { display: flex; flex-direction: column; width:
 
 /* ---------- Approval dock (sits right above the composer) ---------- */
 .change-review-inline {
-  width: min(var(--column), calc(100% - 32px)); margin: 0 auto 10px; max-height: 34vh;
-  display: flex; flex-direction: column; overflow: hidden;
+  width: min(var(--column), calc(100% - 32px)); margin: 0 auto 10px;
+  display: flex; flex-direction: column;
   border: 1px solid var(--warn); border-radius: var(--radius); background: var(--surface);
 }
 .change-review-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--warn-soft); }
 .change-review-header h3 { margin: 0; font-size: 13px; }
 .change-review-status { font-size: 12px; color: var(--warn); }
-.change-proposal-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
-.change-proposal-card { padding: 0; }
+.change-proposal-list {
+  list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0;
+  max-height: 34vh; scroll-snap-type: y proximity;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.change-proposal-card { padding: 0; scroll-snap-align: start; }
 .change-proposal-group { border: 0; }
 .change-proposal-summary { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; cursor: pointer; font-weight: 600; font-size: 12.5px; list-style: none; }
 .change-proposal-summary::-webkit-details-marker { display: none; }
-.change-operation { padding: 8px 12px; border-top: 1px solid var(--border); }
+.change-operation { padding: 8px 12px; border-top: 1px solid var(--border); scroll-snap-align: start; }
 .change-operation-heading { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .change-operation-heading strong { font: 600 12px var(--font-mono); overflow-wrap: anywhere; }
 .change-operation-heading span { font-size: 11.5px; color: var(--muted); text-transform: capitalize; }
@@ -312,7 +316,6 @@ details > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 }
 
 /* Review dock: compact by default, diffs open on demand */
-.change-review-inline { max-height: 34vh; }
 .change-diff-wrap > summary { padding: 2px 0; }
 .change-diff-wrap[open] > summary { margin-bottom: 4px; }
 .change-proposal-card > .button { margin: 8px 12px 0; }
